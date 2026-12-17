@@ -1,0 +1,443 @@
+"use client";
+
+import { useTransition } from "react";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  ArrowRight,
+  CalendarClock,
+  CheckCircle2,
+  Circle,
+  Flame,
+  PiggyBank,
+  Receipt,
+  ShieldCheck,
+  Trash2,
+  TrendingDown,
+} from "lucide-react";
+import type { DashboardPayload } from "@/lib/data";
+import {
+  deleteExpenseAction,
+  toggleSavingsTransferredAction,
+} from "@/app/actions";
+import {
+  formatChileDate,
+  formatChileTime,
+  formatClp,
+  timestampToChileIsoDate,
+} from "@/lib/chile-time";
+import { CategoryIcon } from "./category-icon";
+import { OnboardingCycleCard } from "./onboarding-cycle-card";
+
+interface DashboardViewProps {
+  data: DashboardPayload;
+}
+
+export function DashboardView({ data }: DashboardViewProps) {
+  const [isPending, startTransition] = useTransition();
+
+  if (!data.activeCycle || !data.metrics) {
+    return (
+      <OnboardingCycleCard
+        todayIso={data.todayIso}
+        currentBounds={data.currentBounds}
+        nextBounds={data.nextBounds}
+      />
+    );
+  }
+
+  const { activeCycle, metrics, expenses, totalSavedHistoricalClp, todayIso } =
+    data;
+
+  const isOverToday = metrics.remainingTodayClp < 0;
+  const isUpcoming = metrics.lifecycle === "upcoming";
+  const recentExpenses = expenses.slice(0, 6);
+
+  const heroAccent = isUpcoming
+    ? "border-sky-500/30 from-sky-950/40 via-slate-900 to-slate-950"
+    : isOverToday || metrics.paceStatus === "danger"
+      ? "border-rose-500/35 from-rose-950/35 via-slate-900 to-slate-950"
+      : metrics.paceStatus === "warning"
+        ? "border-amber-500/35 from-amber-950/30 via-slate-900 to-slate-950"
+        : "border-emerald-500/30 from-emerald-950/35 via-slate-900 to-slate-950";
+
+  const paceBadgeStyle =
+    metrics.paceStatus === "danger"
+      ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
+      : metrics.paceStatus === "warning"
+        ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
+        : "border-emerald-500/40 bg-emerald-500/15 text-emerald-300";
+
+  function handleToggleSavings() {
+    startTransition(async () => {
+      await toggleSavingsTransferredAction(
+        activeCycle.id,
+        !activeCycle.savings_transferred,
+      );
+    });
+  }
+
+  function handleDeleteExpense(id: string) {
+    startTransition(async () => {
+      await deleteExpenseAction(id);
+    });
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* HERO: ¿Cuánto puedo gastar HOY? */}
+      <section
+        className={`rounded-3xl border bg-gradient-to-b p-5 shadow-2xl ${heroAccent}`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-slate-300">
+            {isUpcoming
+              ? `Cupo diario proyectado (parte el ${formatChileDate(activeCycle.start_date)})`
+              : isOverToday
+                ? "Te pasaste del cupo de HOY por"
+                : "¿Cuánto puedes gastar HOY?"}
+          </span>
+          <span
+            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${paceBadgeStyle}`}
+          >
+            {metrics.paceStatus === "danger" ? (
+              <AlertTriangle className="h-3 w-3" />
+            ) : metrics.paceStatus === "warning" ? (
+              <TrendingDown className="h-3 w-3" />
+            ) : (
+              <ShieldCheck className="h-3 w-3" />
+            )}
+            {metrics.paceLabel}
+          </span>
+        </div>
+
+        <div className="mt-2 flex items-baseline gap-2">
+          <p
+            className={`tabular-nums text-4xl font-extrabold tracking-tight sm:text-5xl ${
+              isUpcoming
+                ? "text-sky-300"
+                : isOverToday
+                  ? "text-rose-400"
+                  : metrics.paceStatus === "warning"
+                    ? "text-amber-300"
+                    : "text-emerald-400"
+            }`}
+          >
+            {isUpcoming
+              ? formatClp(metrics.dailyBaseBudgetClp)
+              : formatClp(
+                  isOverToday
+                    ? Math.abs(metrics.remainingTodayClp)
+                    : metrics.remainingTodayClp,
+                )}
+          </p>
+          {isUpcoming && (
+            <span className="text-sm font-medium text-slate-400">/ día</span>
+          )}
+        </div>
+
+        <div className="mt-4 grid grid-cols-3 gap-2 rounded-2xl border border-white/5 bg-slate-950/60 p-3 text-center">
+          <div>
+            <p className="text-[10px] uppercase tracking-wider text-slate-400">
+              Cupo hoy
+            </p>
+            <p className="tabular-nums mt-0.5 text-sm font-bold text-white">
+              {formatClp(metrics.dailyAllowanceClp)}
+            </p>
+          </div>
+          <div className="border-x border-slate-800/80">
+            <p className="text-[10px] uppercase tracking-wider text-slate-400">
+              Gastado hoy
+            </p>
+            <p className="tabular-nums mt-0.5 text-sm font-bold text-rose-300">
+              {formatClp(metrics.todaySpentClp)}
+            </p>
+          </div>
+          <div>
+            <p className="text-[10px] uppercase tracking-wider text-slate-400">
+              Desde mañana
+            </p>
+            <p className="tabular-nums mt-0.5 text-sm font-bold text-slate-200">
+              {formatClp(metrics.tomorrowDailyAllowanceClp)}
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-3 flex items-center justify-between text-xs text-slate-400">
+          <span className="inline-flex items-center gap-1.5">
+            <CalendarClock className="h-3.5 w-3.5 text-slate-500" />
+            {isUpcoming
+              ? `Faltan ${metrics.daysUntilStart} días para el inicio del ciclo`
+              : metrics.remainingDays === 1
+                ? "Último día del ciclo"
+                : `Quedan ${metrics.remainingDays} días hasta el 18`}
+          </span>
+          <span className="tabular-nums font-medium text-slate-300">
+            Pago: {formatChileDate(metrics.nextPaydayIso)}
+          </span>
+        </div>
+      </section>
+
+      {/* Tarjeta de Ahorro "Págate primero" */}
+      <section className="rounded-2xl border border-slate-800 bg-slate-900/75 p-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div
+              className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                activeCycle.savings_transferred
+                  ? "bg-emerald-500/20 text-emerald-400"
+                  : "bg-amber-500/15 text-amber-400"
+              }`}
+            >
+              <PiggyBank className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="text-xs font-medium text-slate-400">
+                Ahorro intocable del ciclo
+              </p>
+              <p className="tabular-nums text-xl font-bold text-white">
+                {formatClp(activeCycle.savings_goal_clp)}
+              </p>
+              {totalSavedHistoricalClp > 0 && (
+                <p className="mt-0.5 text-[11px] text-emerald-400">
+                  Acumulado apartado:{" "}
+                  <span className="tabular-nums font-semibold">
+                    {formatClp(totalSavedHistoricalClp)}
+                  </span>
+                </p>
+              )}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={isPending || activeCycle.savings_goal_clp <= 0}
+            onClick={handleToggleSavings}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition active:scale-95 disabled:opacity-50 ${
+              activeCycle.savings_transferred
+                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                : "border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20"
+            }`}
+          >
+            {activeCycle.savings_transferred ? (
+              <>
+                <CheckCircle2 className="h-4 w-4" />
+                Apartado
+              </>
+            ) : (
+              <>
+                <Circle className="h-4 w-4" />
+                Marcar apartado
+              </>
+            )}
+          </button>
+        </div>
+      </section>
+
+      {/* KPIs rápidos: Saldo libre, Fijos pendientes, Hormiga */}
+      <section className="grid grid-cols-3 gap-2.5">
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-3">
+          <p className="text-[11px] text-slate-400">Saldo libre</p>
+          <p
+            className={`tabular-nums mt-1 text-base font-bold ${
+              metrics.remainingFreeClp < 0 ? "text-rose-400" : "text-white"
+            }`}
+          >
+            {formatClp(metrics.remainingFreeClp)}
+          </p>
+          <p className="tabular-nums mt-0.5 text-[10px] text-slate-500">
+            de {formatClp(metrics.freeBudgetClp)}
+          </p>
+        </div>
+
+        <Link
+          href="/ciclo"
+          className="rounded-2xl border border-slate-800 bg-slate-900/70 p-3 transition hover:border-slate-700"
+        >
+          <p className="flex items-center gap-1 text-[11px] text-slate-400">
+            <Receipt className="h-3 w-3 text-slate-500" />
+            Fijos pend.
+          </p>
+          <p className="tabular-nums mt-1 text-base font-bold text-white">
+            {formatClp(metrics.pendingFixedClp)}
+          </p>
+          <p className="mt-0.5 text-[10px] text-slate-500">
+            {metrics.pendingFixedCount === 0
+              ? "Todo al día"
+              : `${metrics.pendingFixedCount} por pagar`}
+          </p>
+        </Link>
+
+        <Link
+          href="/movimientos"
+          className="rounded-2xl border border-slate-800 bg-slate-900/70 p-3 transition hover:border-slate-700"
+        >
+          <p className="flex items-center gap-1 text-[11px] text-amber-400/90">
+            <Flame className="h-3 w-3" />
+            Hormiga
+          </p>
+          <p className="tabular-nums mt-1 text-base font-bold text-amber-300">
+            {formatClp(metrics.antRadar.totalClp)}
+          </p>
+          <p className="mt-0.5 text-[10px] text-slate-500">
+            {metrics.antRadar.count} compras
+          </p>
+        </Link>
+      </section>
+
+      {/* Semáforo de ritmo: % ciclo vs % gastado */}
+      <section className="rounded-2xl border border-slate-800 bg-slate-900/75 p-4">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-sm font-bold text-white">Semáforo de ritmo</h2>
+          <span className="tabular-nums text-xs text-slate-400">
+            Día {metrics.elapsedDays} de {metrics.totalDays}
+          </span>
+        </div>
+
+        <div className="space-y-3">
+          <div>
+            <div className="mb-1 flex justify-between text-xs">
+              <span className="text-slate-400">Avance del ciclo</span>
+              <span className="tabular-nums font-semibold text-slate-200">
+                {metrics.cycleProgressPct}%
+              </span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full rounded-full bg-slate-400 transition-all"
+                style={{ width: `${Math.min(100, metrics.cycleProgressPct)}%` }}
+              />
+            </div>
+          </div>
+
+          <div>
+            <div className="mb-1 flex justify-between text-xs">
+              <span className="text-slate-400">Saldo libre gastado</span>
+              <span
+                className={`tabular-nums font-semibold ${
+                  metrics.paceStatus === "danger"
+                    ? "text-rose-400"
+                    : metrics.paceStatus === "warning"
+                      ? "text-amber-300"
+                      : "text-emerald-400"
+                }`}
+              >
+                {metrics.budgetUsedPct}%
+              </span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className={`h-full rounded-full transition-all ${
+                  metrics.paceStatus === "danger"
+                    ? "bg-rose-500"
+                    : metrics.paceStatus === "warning"
+                      ? "bg-amber-400"
+                      : "bg-emerald-500"
+                }`}
+                style={{ width: `${Math.min(100, Math.max(0, metrics.budgetUsedPct))}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
+        <p className="mt-3 text-xs leading-relaxed text-slate-400">
+          {metrics.paceMessage}
+        </p>
+      </section>
+
+      {/* Alerta si aún no carga gastos fijos */}
+      {data.fixedExpenses.length === 0 && (
+        <Link
+          href="/ciclo"
+          className="flex items-center justify-between rounded-2xl border border-dashed border-emerald-500/40 bg-emerald-500/5 px-4 py-3.5 text-xs transition hover:bg-emerald-500/10"
+        >
+          <div>
+            <p className="font-semibold text-emerald-300">
+              Agrega tus gastos fijos del ciclo
+            </p>
+            <p className="mt-0.5 text-slate-400">
+              Arriendo, cuentas, internet o suscripciones para que el cupo
+              diario sea 100% real.
+            </p>
+          </div>
+          <ArrowRight className="h-4 w-4 shrink-0 text-emerald-400" />
+        </Link>
+      )}
+
+      {/* Últimos gastos */}
+      <section className="rounded-2xl border border-slate-800 bg-slate-900/75 p-4">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-sm font-bold text-white">Últimos gastos</h2>
+          <Link
+            href="/movimientos"
+            className="text-xs font-medium text-emerald-400 hover:text-emerald-300"
+          >
+            Ver todo
+          </Link>
+        </div>
+
+        {recentExpenses.length === 0 ? (
+          <p className="py-4 text-center text-xs text-slate-500">
+            Aún no registras gastos variables en este ciclo. Usa el botón{" "}
+            <span className="font-semibold text-emerald-400">+ Gasto</span>{" "}
+            abajo cuando compres algo.
+          </p>
+        ) : (
+          <ul className="divide-y divide-slate-800/80">
+            {recentExpenses.map((exp) => {
+              const expIso = timestampToChileIsoDate(exp.spent_at);
+              const dateLabel =
+                expIso === todayIso
+                  ? `Hoy ${formatChileTime(exp.spent_at)}`
+                  : `${formatChileDate(expIso)} · ${formatChileTime(exp.spent_at)}`;
+              return (
+                <li
+                  key={exp.id}
+                  className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+                      style={{
+                        backgroundColor: `${exp.category?.color ?? "#64748b"}22`,
+                        color: exp.category?.color ?? "#94a3b8",
+                      }}
+                    >
+                      <CategoryIcon
+                        name={exp.category?.icon ?? "tag"}
+                        className="h-4 w-4"
+                      />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-slate-100">
+                        {exp.note || exp.category?.name || "Gasto"}
+                      </p>
+                      <p className="truncate text-[11px] text-slate-400">
+                        {exp.category?.name ?? "Sin categoría"} · {dateLabel}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="tabular-nums text-sm font-bold text-rose-300">
+                      -{formatClp(exp.amount_clp)}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() => handleDeleteExpense(exp.id)}
+                      className="rounded-lg p-1.5 text-slate-500 transition hover:bg-rose-500/10 hover:text-rose-400"
+                      aria-label="Eliminar gasto"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
