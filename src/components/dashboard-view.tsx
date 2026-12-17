@@ -2,15 +2,18 @@
 
 import { useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   ArrowRight,
   CalendarClock,
+  CalendarPlus,
   CheckCircle2,
   Circle,
   Flame,
   PiggyBank,
   Receipt,
+  RotateCcw,
   ShieldCheck,
   Trash2,
   TrendingDown,
@@ -18,9 +21,11 @@ import {
 import type { DashboardPayload } from "@/lib/data";
 import {
   deleteExpenseAction,
+  saveCycleAction,
   toggleSavingsTransferredAction,
 } from "@/app/actions";
 import {
+  diffCalendarDays,
   formatChileDate,
   formatChileTime,
   formatClp,
@@ -33,7 +38,10 @@ interface DashboardViewProps {
   data: DashboardPayload;
 }
 
+const PAYDAY_REMINDER_WINDOW_DAYS = 4;
+
 export function DashboardView({ data }: DashboardViewProps) {
+  const router = useRouter();
   const [isPending, startTransition] = useTransition();
 
   if (!data.activeCycle || !data.metrics) {
@@ -51,15 +59,29 @@ export function DashboardView({ data }: DashboardViewProps) {
 
   const isOverToday = metrics.remainingTodayClp < 0;
   const isUpcoming = metrics.lifecycle === "upcoming";
+  const isEnded = metrics.lifecycle === "ended";
+  const isViewingOtherCycle =
+    data.defaultCycleId !== null && activeCycle.id !== data.defaultCycleId;
+  const cycleQuery = isViewingOtherCycle ? `?cycle=${activeCycle.id}` : "";
   const recentExpenses = expenses.slice(0, 6);
+
+  const daysToNextPayday = diffCalendarDays(todayIso, data.nextBounds.startDate);
+  const showStartCurrentBanner = !data.hasCurrentCycle;
+  const showPrepareNextBanner =
+    data.hasCurrentCycle &&
+    !data.hasNextCycle &&
+    daysToNextPayday > 0 &&
+    daysToNextPayday <= PAYDAY_REMINDER_WINDOW_DAYS;
 
   const heroAccent = isUpcoming
     ? "border-sky-500/30 from-sky-950/40 via-slate-900 to-slate-950"
-    : isOverToday || metrics.paceStatus === "danger"
-      ? "border-rose-500/35 from-rose-950/35 via-slate-900 to-slate-950"
-      : metrics.paceStatus === "warning"
-        ? "border-amber-500/35 from-amber-950/30 via-slate-900 to-slate-950"
-        : "border-emerald-500/30 from-emerald-950/35 via-slate-900 to-slate-950";
+    : isEnded
+      ? "border-slate-700 from-slate-900 to-slate-950"
+      : isOverToday || metrics.paceStatus === "danger"
+        ? "border-rose-500/35 from-rose-950/35 via-slate-900 to-slate-950"
+        : metrics.paceStatus === "warning"
+          ? "border-amber-500/35 from-amber-950/30 via-slate-900 to-slate-950"
+          : "border-emerald-500/30 from-emerald-950/35 via-slate-900 to-slate-950";
 
   const paceBadgeStyle =
     metrics.paceStatus === "danger"
@@ -67,6 +89,25 @@ export function DashboardView({ data }: DashboardViewProps) {
       : metrics.paceStatus === "warning"
         ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
         : "border-emerald-500/40 bg-emerald-500/15 text-emerald-300";
+
+  function handleQuickCreateCycle(targetMode: "current" | "next") {
+    const formData = new FormData();
+    formData.set("targetMode", targetMode);
+    formData.set("incomeClp", String(activeCycle.income_clp));
+    formData.set("savingsGoalClp", String(activeCycle.savings_goal_clp));
+    formData.set("antThresholdClp", String(activeCycle.ant_threshold_clp));
+    formData.set("savingsTransferred", "false");
+    formData.set("clonePreviousFixed", "true");
+
+    startTransition(async () => {
+      const res = await saveCycleAction(formData);
+      if (res.ok && res.cycleId) {
+        router.push(
+          targetMode === "next" ? `/ciclo?cycle=${res.cycleId}` : "/",
+        );
+      }
+    });
+  }
 
   function handleToggleSavings() {
     startTransition(async () => {
@@ -85,6 +126,83 @@ export function DashboardView({ data }: DashboardViewProps) {
 
   return (
     <div className="space-y-4">
+      {/* Aviso si estás mirando un ciclo distinto al actual */}
+      {isViewingOtherCycle && (
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-700/80 bg-slate-900/90 px-3.5 py-2.5 text-xs">
+          <span className="text-slate-300">
+            Viendo ciclo{" "}
+            <strong className="text-white">
+              {formatChileDate(activeCycle.start_date)} →{" "}
+              {formatChileDate(activeCycle.end_date)}
+            </strong>
+          </span>
+          <Link
+            href="/"
+            className="inline-flex shrink-0 items-center gap-1 font-semibold text-emerald-400 hover:text-emerald-300"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Ir al actual
+          </Link>
+        </div>
+      )}
+
+      {/* Banner automático: llegó el día 19 y aún no se crea el ciclo vigente */}
+      {showStartCurrentBanner && (
+        <section className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-bold text-emerald-300">
+                ¡Nuevo ciclo disponible ({formatChileDate(data.currentBounds.startDate)} →{" "}
+                {formatChileDate(data.currentBounds.endDate)})!
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-300">
+                Inicia tu ciclo de este mes en 1 toque. Se copiarán tu sueldo,
+                meta de ahorro y todos tus gastos fijos mensuales.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={isPending}
+            onClick={() => handleQuickCreateCycle("current")}
+            className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-500 py-2.5 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
+          >
+            <CalendarPlus className="h-4 w-4" />
+            {isPending
+              ? "Creando ciclo..."
+              : `Iniciar ciclo ${formatChileDate(data.currentBounds.startDate)}`}
+          </button>
+        </section>
+      )}
+
+      {/* Banner previo al pago: faltan <= 4 días para el 19 */}
+      {showPrepareNextBanner && (
+        <section className="rounded-2xl border border-sky-500/35 bg-sky-500/10 p-3.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-sky-300">
+                {daysToNextPayday === 1
+                  ? "Mañana es día 19 (nuevo ciclo)"
+                  : `Faltan ${daysToNextPayday} días para el 19`}
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-300">
+                Prepara el ciclo {formatChileDate(data.nextBounds.startDate)} →{" "}
+                {formatChileDate(data.nextBounds.endDate)} clonando tus fijos.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={isPending}
+              onClick={() => handleQuickCreateCycle("next")}
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-sky-400 px-3 py-2 text-xs font-bold text-slate-950 transition hover:bg-sky-300 disabled:opacity-50"
+            >
+              <CalendarPlus className="h-3.5 w-3.5" />
+              Preparar
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* HERO: ¿Cuánto puedo gastar HOY? */}
       <section
         className={`rounded-3xl border bg-gradient-to-b p-5 shadow-2xl ${heroAccent}`}
@@ -93,9 +211,11 @@ export function DashboardView({ data }: DashboardViewProps) {
           <span className="text-xs font-medium text-slate-300">
             {isUpcoming
               ? `Cupo diario proyectado (parte el ${formatChileDate(activeCycle.start_date)})`
-              : isOverToday
-                ? "Te pasaste del cupo de HOY por"
-                : "¿Cuánto puedes gastar HOY?"}
+              : isEnded
+                ? "Saldo libre al cierre del ciclo"
+                : isOverToday
+                  ? "Te pasaste del cupo de HOY por"
+                  : "¿Cuánto puedes gastar HOY?"}
           </span>
           <span
             className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${paceBadgeStyle}`}
@@ -107,7 +227,7 @@ export function DashboardView({ data }: DashboardViewProps) {
             ) : (
               <ShieldCheck className="h-3 w-3" />
             )}
-            {metrics.paceLabel}
+            {isEnded ? "Ciclo cerrado" : metrics.paceLabel}
           </span>
         </div>
 
@@ -116,20 +236,26 @@ export function DashboardView({ data }: DashboardViewProps) {
             className={`tabular-nums text-4xl font-extrabold tracking-tight sm:text-5xl ${
               isUpcoming
                 ? "text-sky-300"
-                : isOverToday
-                  ? "text-rose-400"
-                  : metrics.paceStatus === "warning"
-                    ? "text-amber-300"
-                    : "text-emerald-400"
+                : isEnded
+                  ? metrics.remainingFreeClp >= 0
+                    ? "text-emerald-400"
+                    : "text-rose-400"
+                  : isOverToday
+                    ? "text-rose-400"
+                    : metrics.paceStatus === "warning"
+                      ? "text-amber-300"
+                      : "text-emerald-400"
             }`}
           >
             {isUpcoming
               ? formatClp(metrics.dailyBaseBudgetClp)
-              : formatClp(
-                  isOverToday
-                    ? Math.abs(metrics.remainingTodayClp)
-                    : metrics.remainingTodayClp,
-                )}
+              : isEnded
+                ? formatClp(metrics.remainingFreeClp)
+                : formatClp(
+                    isOverToday
+                      ? Math.abs(metrics.remainingTodayClp)
+                      : metrics.remainingTodayClp,
+                  )}
           </p>
           {isUpcoming && (
             <span className="text-sm font-medium text-slate-400">/ día</span>
@@ -139,26 +265,32 @@ export function DashboardView({ data }: DashboardViewProps) {
         <div className="mt-4 grid grid-cols-3 gap-2 rounded-2xl border border-white/5 bg-slate-950/60 p-3 text-center">
           <div>
             <p className="text-[10px] uppercase tracking-wider text-slate-400">
-              Cupo hoy
+              {isEnded ? "Cupo base" : "Cupo hoy"}
             </p>
             <p className="tabular-nums mt-0.5 text-sm font-bold text-white">
-              {formatClp(metrics.dailyAllowanceClp)}
+              {formatClp(
+                isEnded ? metrics.dailyBaseBudgetClp : metrics.dailyAllowanceClp,
+              )}
             </p>
           </div>
           <div className="border-x border-slate-800/80">
             <p className="text-[10px] uppercase tracking-wider text-slate-400">
-              Gastado hoy
+              {isEnded ? "Total var." : "Gastado hoy"}
             </p>
             <p className="tabular-nums mt-0.5 text-sm font-bold text-rose-300">
-              {formatClp(metrics.todaySpentClp)}
+              {formatClp(
+                isEnded ? metrics.totalVariableSpentClp : metrics.todaySpentClp,
+              )}
             </p>
           </div>
           <div>
             <p className="text-[10px] uppercase tracking-wider text-slate-400">
-              Desde mañana
+              {isEnded ? "Días ciclo" : "Desde mañana"}
             </p>
             <p className="tabular-nums mt-0.5 text-sm font-bold text-slate-200">
-              {formatClp(metrics.tomorrowDailyAllowanceClp)}
+              {isEnded
+                ? `${metrics.totalDays} d`
+                : formatClp(metrics.tomorrowDailyAllowanceClp)}
             </p>
           </div>
         </div>
@@ -168,9 +300,11 @@ export function DashboardView({ data }: DashboardViewProps) {
             <CalendarClock className="h-3.5 w-3.5 text-slate-500" />
             {isUpcoming
               ? `Faltan ${metrics.daysUntilStart} días para el inicio del ciclo`
-              : metrics.remainingDays === 1
-                ? "Último día del ciclo"
-                : `Quedan ${metrics.remainingDays} días hasta el 18`}
+              : isEnded
+                ? `Finalizó el ${formatChileDate(activeCycle.end_date)}`
+                : metrics.remainingDays === 1
+                  ? "Último día del ciclo"
+                  : `Quedan ${metrics.remainingDays} días hasta el 18`}
           </span>
           <span className="tabular-nums font-medium text-slate-300">
             Pago: {formatChileDate(metrics.nextPaydayIso)}
@@ -251,7 +385,7 @@ export function DashboardView({ data }: DashboardViewProps) {
         </div>
 
         <Link
-          href="/ciclo"
+          href={`/ciclo${cycleQuery}`}
           className="rounded-2xl border border-slate-800 bg-slate-900/70 p-3 transition hover:border-slate-700"
         >
           <p className="flex items-center gap-1 text-[11px] text-slate-400">
@@ -269,7 +403,7 @@ export function DashboardView({ data }: DashboardViewProps) {
         </Link>
 
         <Link
-          href="/movimientos"
+          href={`/movimientos${cycleQuery}`}
           className="rounded-2xl border border-slate-800 bg-slate-900/70 p-3 transition hover:border-slate-700"
         >
           <p className="flex items-center gap-1 text-[11px] text-amber-400/90">
@@ -334,7 +468,9 @@ export function DashboardView({ data }: DashboardViewProps) {
                       ? "bg-amber-400"
                       : "bg-emerald-500"
                 }`}
-                style={{ width: `${Math.min(100, Math.max(0, metrics.budgetUsedPct))}%` }}
+                style={{
+                  width: `${Math.min(100, Math.max(0, metrics.budgetUsedPct))}%`,
+                }}
               />
             </div>
           </div>
@@ -348,7 +484,7 @@ export function DashboardView({ data }: DashboardViewProps) {
       {/* Alerta si aún no carga gastos fijos */}
       {data.fixedExpenses.length === 0 && (
         <Link
-          href="/ciclo"
+          href={`/ciclo${cycleQuery}`}
           className="flex items-center justify-between rounded-2xl border border-dashed border-emerald-500/40 bg-emerald-500/5 px-4 py-3.5 text-xs transition hover:bg-emerald-500/10"
         >
           <div>
@@ -369,7 +505,7 @@ export function DashboardView({ data }: DashboardViewProps) {
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-bold text-white">Últimos gastos</h2>
           <Link
-            href="/movimientos"
+            href={`/movimientos${cycleQuery}`}
             className="text-xs font-medium text-emerald-400 hover:text-emerald-300"
           >
             Ver todo

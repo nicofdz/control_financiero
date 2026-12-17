@@ -11,6 +11,12 @@ import {
 } from "@/lib/chile-time";
 import { calculateCycleMetrics, type CycleMetrics } from "@/lib/finance";
 import {
+  calculateHistoricalSummary,
+  type HistoricalSummary,
+  type MinimalExpenseRow,
+  type MinimalFixedRow,
+} from "@/lib/history";
+import {
   DEFAULT_CATEGORIES_SEED,
   type Category,
   type Cycle,
@@ -27,7 +33,10 @@ export interface DashboardPayload {
   currentBounds: CycleBounds;
   nextBounds: CycleBounds;
   cycles: Cycle[];
+  defaultCycleId: string | null;
   activeCycle: Cycle | null;
+  hasCurrentCycle: boolean;
+  hasNextCycle: boolean;
   hasPreviousCycleFixed: boolean;
   categories: Category[];
   fixedExpenses: FixedExpense[];
@@ -36,9 +45,35 @@ export interface DashboardPayload {
   totalSavedHistoricalClp: number;
 }
 
-export async function getAuthenticatedDashboardData(
-  requestedCycleId?: string | null,
-): Promise<DashboardPayload | null> {
+export interface HistoryPayload {
+  user: {
+    id: string;
+    email: string;
+  };
+  todayIso: string;
+  currentBounds: CycleBounds;
+  nextBounds: CycleBounds;
+  cycles: Cycle[];
+  defaultCycleId: string | null;
+  activeCycle: Cycle | null;
+  categories: Category[];
+  summary: HistoricalSummary;
+}
+
+function resolveDefaultCycle(
+  cycles: Cycle[],
+  todayIso: string,
+  nextBounds: CycleBounds,
+): Cycle | null {
+  return (
+    cycles.find((c) => c.start_date <= todayIso && c.end_date >= todayIso) ??
+    cycles.find((c) => c.start_date === nextBounds.startDate) ??
+    cycles[0] ??
+    null
+  );
+}
+
+async function loadUserBaseData() {
   if (!isSupabaseConfigured()) {
     return null;
   }
@@ -58,7 +93,6 @@ export async function getAuthenticatedDashboardData(
   const currentBounds = getCycleBoundsForDate(todayIso);
   const nextBounds = getNextCycleBounds(todayIso);
 
-  // Cargar ciclos y categorías en paralelo
   const [cyclesResult, categoriesResult] = await Promise.all([
     supabase
       .from("cycles")
@@ -75,7 +109,6 @@ export async function getAuthenticatedDashboardData(
   const cycles: Cycle[] = (cyclesResult.data ?? []) as Cycle[];
   let categories: Category[] = (categoriesResult.data ?? []) as Category[];
 
-  // Fallback: si el usuario no tiene categorías (ej. cuenta creada antes de correr trigger)
   if (categories.length === 0) {
     const seedRows = DEFAULT_CATEGORIES_SEED.map((c) => ({
       ...c,
@@ -91,20 +124,45 @@ export async function getAuthenticatedDashboardData(
     }
   }
 
-  // Seleccionar ciclo activo: pedido explícito -> ciclo actual (19 al 18) -> próximo ciclo -> el más reciente
-  let activeCycle: Cycle | null = null;
-  if (requestedCycleId) {
-    activeCycle = cycles.find((c) => c.id === requestedCycleId) ?? null;
-  }
-  if (!activeCycle) {
-    activeCycle =
-      cycles.find(
-        (c) => c.start_date <= todayIso && c.end_date >= todayIso,
-      ) ??
-      cycles.find((c) => c.start_date === nextBounds.startDate) ??
-      cycles[0] ??
-      null;
-  }
+  return {
+    supabase,
+    user: { id: user.id, email: user.email ?? "" },
+    todayIso,
+    currentBounds,
+    nextBounds,
+    cycles,
+    categories,
+  };
+}
+
+export async function getAuthenticatedDashboardData(
+  requestedCycleId?: string | null,
+): Promise<DashboardPayload | null> {
+  const base = await loadUserBaseData();
+  if (!base) return null;
+
+  const {
+    supabase,
+    user,
+    todayIso,
+    currentBounds,
+    nextBounds,
+    cycles,
+    categories,
+  } = base;
+
+  const defaultCycle = resolveDefaultCycle(cycles, todayIso, nextBounds);
+  const activeCycle =
+    (requestedCycleId
+      ? cycles.find((c) => c.id === requestedCycleId) ?? null
+      : null) ?? defaultCycle;
+
+  const hasCurrentCycle = cycles.some(
+    (c) => c.start_date === currentBounds.startDate,
+  );
+  const hasNextCycle = cycles.some(
+    (c) => c.start_date === nextBounds.startDate,
+  );
 
   const totalSavedHistoricalClp = cycles
     .filter((c) => c.savings_transferred)
@@ -112,12 +170,15 @@ export async function getAuthenticatedDashboardData(
 
   if (!activeCycle) {
     return {
-      user: { id: user.id, email: user.email ?? "" },
+      user,
       todayIso,
       currentBounds,
       nextBounds,
       cycles,
+      defaultCycleId: null,
       activeCycle: null,
+      hasCurrentCycle,
+      hasNextCycle,
       hasPreviousCycleFixed: false,
       categories,
       fixedExpenses: [],
@@ -127,7 +188,6 @@ export async function getAuthenticatedDashboardData(
     };
   }
 
-  // Cargar gastos fijos y variables del ciclo seleccionado en paralelo
   const [fixedResult, expensesResult] = await Promise.all([
     supabase
       .from("fixed_expenses")
@@ -149,11 +209,12 @@ export async function getAuthenticatedDashboardData(
   const expenses: ExpenseWithCategory[] = (expensesResult.data ?? []).map(
     (row) => ({
       ...(row as ExpenseWithCategory),
-      category: row.category_id ? (categoryById.get(row.category_id) ?? null) : null,
+      category: row.category_id
+        ? (categoryById.get(row.category_id) ?? null)
+        : null,
     }),
   );
 
-  // Verificar si existe algún ciclo previo con fijos recurrentes (para ofrecer botón clonar)
   const previousCycle = cycles.find(
     (c) => c.start_date < activeCycle.start_date,
   );
@@ -175,17 +236,73 @@ export async function getAuthenticatedDashboardData(
   });
 
   return {
-    user: { id: user.id, email: user.email ?? "" },
+    user,
     todayIso,
     currentBounds,
     nextBounds,
     cycles,
+    defaultCycleId: defaultCycle?.id ?? null,
     activeCycle,
+    hasCurrentCycle,
+    hasNextCycle,
     hasPreviousCycleFixed,
     categories,
     fixedExpenses,
     expenses,
     metrics,
     totalSavedHistoricalClp,
+  };
+}
+
+export async function getAuthenticatedHistoryData(
+  requestedCycleId?: string | null,
+): Promise<HistoryPayload | null> {
+  const base = await loadUserBaseData();
+  if (!base) return null;
+
+  const {
+    supabase,
+    user,
+    todayIso,
+    currentBounds,
+    nextBounds,
+    cycles,
+    categories,
+  } = base;
+
+  const defaultCycle = resolveDefaultCycle(cycles, todayIso, nextBounds);
+  const activeCycle =
+    (requestedCycleId
+      ? cycles.find((c) => c.id === requestedCycleId) ?? null
+      : null) ?? defaultCycle;
+
+  const [allFixedResult, allExpensesResult] = await Promise.all([
+    supabase
+      .from("fixed_expenses")
+      .select("cycle_id, amount_clp")
+      .eq("user_id", user.id),
+    supabase
+      .from("expenses")
+      .select("cycle_id, amount_clp")
+      .eq("user_id", user.id),
+  ]);
+
+  const summary = calculateHistoricalSummary({
+    cycles,
+    fixedExpenses: (allFixedResult.data ?? []) as MinimalFixedRow[],
+    expenses: (allExpensesResult.data ?? []) as MinimalExpenseRow[],
+    todayIso,
+  });
+
+  return {
+    user,
+    todayIso,
+    currentBounds,
+    nextBounds,
+    cycles,
+    defaultCycleId: defaultCycle?.id ?? null,
+    activeCycle,
+    categories,
+    summary,
   };
 }

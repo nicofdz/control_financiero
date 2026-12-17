@@ -5,8 +5,13 @@ import { PageSkeleton } from "@/components/page-skeleton";
 import { SetupRequiredCard } from "@/components/setup-required";
 import { getAuthenticatedDashboardData } from "@/lib/data";
 
-async function DashboardContent() {
-  const data = await getAuthenticatedDashboardData();
+interface HomePageProps {
+  searchParams: Promise<{ cycle?: string }>;
+}
+
+async function DashboardContent({ searchParams }: HomePageProps) {
+  const resolved = await searchParams;
+  const data = await getAuthenticatedDashboardData(resolved.cycle ?? null);
 
   if (!data) {
     return <SetupRequiredCard />;
@@ -14,6 +19,8 @@ async function DashboardContent() {
 
   return (
     <AppShell
+      cycles={data.cycles}
+      defaultCycleId={data.defaultCycleId}
       activeCycle={data.activeCycle}
       categories={data.categories}
       todayIso={data.todayIso}
@@ -25,10 +32,10 @@ async function DashboardContent() {
   );
 }
 
-export default function HomePage() {
+export default function HomePage({ searchParams }: HomePageProps) {
   return (
     <Suspense fallback={<PageSkeleton />}>
-      <DashboardContent />
+      <DashboardContent searchParams={searchParams} />
     </Suspense>
   );
 }

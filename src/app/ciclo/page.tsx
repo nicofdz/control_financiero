@@ -19,6 +19,8 @@ async function CicloContent({ searchParams }: CicloPageProps) {
 
   return (
     <AppShell
+      cycles={data.cycles}
+      defaultCycleId={data.defaultCycleId}
       activeCycle={data.activeCycle}
       categories={data.categories}
       todayIso={data.todayIso}

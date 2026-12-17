@@ -35,6 +35,7 @@ function revalidateAll() {
   revalidatePath("/");
   revalidatePath("/ciclo");
   revalidatePath("/movimientos");
+  revalidatePath("/historico");
 }
 
 export async function signOutAction() {
