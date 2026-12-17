@@ -1,12 +1,14 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   CalendarPlus,
   CheckCircle2,
   Circle,
   Copy,
+  FileSpreadsheet,
   PiggyBank,
   Plus,
   Receipt,
@@ -207,17 +209,31 @@ function CycleManagerActive({
             </p>
           </div>
 
-          {!hasNextCycle && (
-            <button
-              type="button"
-              disabled={isPending}
-              onClick={handlePrepareNextCycle}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20 disabled:opacity-50"
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Link
+              href={
+                data.defaultCycleId && cycle.id !== data.defaultCycleId
+                  ? `/importar?cycle=${cycle.id}`
+                  : "/importar"
+              }
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-slate-700"
             >
-              <CalendarPlus className="h-3.5 w-3.5" />
-              Crear ciclo {formatChileDate(data.nextBounds.startDate)}
-            </button>
-          )}
+              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-400" />
+              Importar Excel
+            </Link>
+
+            {!hasNextCycle && (
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={handlePrepareNextCycle}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20 disabled:opacity-50"
+              >
+                <CalendarPlus className="h-3.5 w-3.5" />
+                Crear ciclo {formatChileDate(data.nextBounds.startDate)}
+              </button>
+            )}
+          </div>
         </div>
 
         {data.cycles.length > 1 && (

@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
-import { Flame, Sparkles, Trash2, TrendingUp } from "lucide-react";
+import Link from "next/link";
+import { FileSpreadsheet, Flame, Sparkles, Trash2, TrendingUp } from "lucide-react";
 import type { DashboardPayload } from "@/lib/data";
 import type { ExpenseWithCategory } from "@/types/database";
 import { deleteExpenseAction } from "@/app/actions";
@@ -67,10 +68,35 @@ export function MovementsRadar({ data }: MovementsRadarProps) {
     );
   }
 
-  const { metrics, todayIso, categories } = data;
+  const { metrics, todayIso, categories, activeCycle } = data;
+  const cycleQuery =
+    data.defaultCycleId && activeCycle.id !== data.defaultCycleId
+      ? `?cycle=${activeCycle.id}`
+      : "";
 
   return (
     <div className="space-y-4">
+      {/* Acceso rápido para importar cartola Excel sin perder el registro manual */}
+      <Link
+        href={`/importar${cycleQuery}`}
+        className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs transition hover:bg-emerald-500/15"
+      >
+        <div className="flex items-center gap-2.5">
+          <FileSpreadsheet className="h-4.5 w-4.5 shrink-0 text-emerald-400" />
+          <div>
+            <p className="font-bold text-emerald-300">
+              Importar cartola Excel (.xls / .xlsx)
+            </p>
+            <p className="text-[11px] text-slate-300">
+              Sube tu cartola bancaria sin duplicar los gastos manuales
+            </p>
+          </div>
+        </div>
+        <span className="shrink-0 rounded-xl bg-emerald-500 px-2.5 py-1 text-[11px] font-bold text-slate-950">
+          Subir
+        </span>
+      </Link>
+
       {/* Radar de Gastos Hormiga */}
       <section className="rounded-3xl border border-amber-500/30 bg-gradient-to-b from-amber-950/30 via-slate-900 to-slate-950 p-5">
         <div className="flex items-center justify-between">

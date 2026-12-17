@@ -18,6 +18,20 @@ export interface ActionResult {
   cycleId?: string;
 }
 
+export interface CartolaImportItemInput {
+  isoDate: string;
+  description: string;
+  amountClp: number;
+  kind: "variable" | "fixed" | "income";
+  categoryId: string | null;
+}
+
+export interface CartolaImportResult extends ActionResult {
+  importedExpenses?: number;
+  importedFixed?: number;
+  addedIncomeClp?: number;
+}
+
 async function requireUser() {
   const supabase = await createClient();
   const {
@@ -36,6 +50,7 @@ function revalidateAll() {
   revalidatePath("/ciclo");
   revalidatePath("/movimientos");
   revalidatePath("/historico");
+  revalidatePath("/importar");
 }
 
 export async function signOutAction() {
@@ -356,4 +371,144 @@ export async function deleteFixedExpenseAction(
 
   revalidateAll();
   return { ok: true };
+}
+
+export async function importCartolaMovementsAction(payload: {
+  cycleId: string;
+  items: CartolaImportItemInput[];
+  overrideCycleIncomeClp?: number | null;
+}): Promise<CartolaImportResult> {
+  const { supabase, user } = await requireUser();
+
+  const { cycleId, items, overrideCycleIncomeClp } = payload;
+
+  if (!cycleId) {
+    return { ok: false, error: "Ciclo no válido." };
+  }
+
+  if (!Array.isArray(items) || items.length === 0) {
+    return { ok: false, error: "Selecciona al menos un movimiento para importar." };
+  }
+
+  if (items.length > 400) {
+    return {
+      ok: false,
+      error: "Máximo 400 movimientos por importación.",
+    };
+  }
+
+  const { data: cycle } = await supabase
+    .from("cycles")
+    .select("id, income_clp")
+    .eq("id", cycleId)
+    .eq("user_id", user.id)
+    .single();
+
+  if (!cycle) {
+    return { ok: false, error: "No se encontró el ciclo seleccionado." };
+  }
+
+  const variableRows: Array<{
+    user_id: string;
+    cycle_id: string;
+    category_id: string | null;
+    amount_clp: number;
+    note: string;
+    spent_at: string;
+  }> = [];
+
+  const fixedRows: Array<{
+    user_id: string;
+    cycle_id: string;
+    name: string;
+    amount_clp: number;
+    is_paid: boolean;
+    is_recurring: boolean;
+    due_day: number | null;
+  }> = [];
+
+  let addedIncomeClp = 0;
+  const perDateIndex = new Map<string, number>();
+
+  for (const raw of items) {
+    const amountClp = Math.round(Number(raw.amountClp) || 0);
+    if (amountClp <= 0) continue;
+
+    const cleanNote =
+      String(raw.description ?? "").trim().slice(0, 140) || "Movimiento importado";
+    const isoDate = /^\d{4}-\d{2}-\d{2}$/.test(raw.isoDate)
+      ? raw.isoDate
+      : getTodayChileIso();
+
+    if (raw.kind === "income") {
+      addedIncomeClp += amountClp;
+    } else if (raw.kind === "fixed") {
+      const dayPart = Number.parseInt(isoDate.slice(8, 10), 10);
+      fixedRows.push({
+        user_id: user.id,
+        cycle_id: cycleId,
+        name: cleanNote.slice(0, 80),
+        amount_clp: amountClp,
+        is_paid: true,
+        is_recurring: true,
+        due_day: dayPart >= 1 && dayPart <= 31 ? dayPart : null,
+      });
+    } else {
+      const baseIso = buildSpentAtIso(isoDate);
+      const seq = perDateIndex.get(isoDate) ?? 0;
+      perDateIndex.set(isoDate, seq + 1);
+      const spacedMs = new Date(baseIso).getTime() + seq * 5 * 60_000;
+
+      variableRows.push({
+        user_id: user.id,
+        cycle_id: cycleId,
+        category_id: raw.categoryId || null,
+        amount_clp: amountClp,
+        note: cleanNote,
+        spent_at: new Date(spacedMs).toISOString(),
+      });
+    }
+  }
+
+  if (variableRows.length > 0) {
+    const { error: varErr } = await supabase.from("expenses").insert(variableRows);
+    if (varErr) {
+      return { ok: false, error: "Error al insertar los gastos variables." };
+    }
+  }
+
+  if (fixedRows.length > 0) {
+    const { error: fixErr } = await supabase.from("fixed_expenses").insert(fixedRows);
+    if (fixErr) {
+      return { ok: false, error: "Error al insertar los gastos fijos." };
+    }
+  }
+
+  const baseIncome =
+    overrideCycleIncomeClp && overrideCycleIncomeClp > 0
+      ? Math.round(overrideCycleIncomeClp)
+      : cycle.income_clp;
+
+  const newIncome = baseIncome + addedIncomeClp;
+  if (newIncome !== cycle.income_clp) {
+    const { error: incErr } = await supabase
+      .from("cycles")
+      .update({ income_clp: newIncome })
+      .eq("id", cycleId)
+      .eq("user_id", user.id);
+    if (incErr) {
+      return {
+        ok: false,
+        error: "Se importaron los gastos, pero falló la actualización del ingreso.",
+      };
+    }
+  }
+
+  revalidateAll();
+  return {
+    ok: true,
+    importedExpenses: variableRows.length,
+    importedFixed: fixedRows.length,
+    addedIncomeClp,
+  };
 }
