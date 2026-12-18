@@ -179,6 +179,29 @@ export function getNextCycleBounds(todayIso: string): CycleBounds {
 }
 
 /**
+ * Calcula los límites del ciclo inmediatamente siguiente a una fecha de término dada.
+ * Ej: si el ciclo activo termina el 19-01-2027, el siguiente parte el 20-01-2027 y termina el 18-02-2027.
+ */
+export function getFollowingCycleBounds(previousEndIso: string): CycleBounds {
+  const startDate = addCalendarDays(previousEndIso, 1);
+  const { year, month } = parseIsoDate(startDate);
+
+  let endYear = year;
+  let endMonth = month + 1;
+  if (endMonth > 12) {
+    endMonth = 1;
+    endYear += 1;
+  }
+
+  const endDate = toIsoDate(endYear, endMonth, PAYDAY_DAY - 1);
+  return {
+    startDate,
+    endDate,
+    nextPaydayDate: addCalendarDays(endDate, 1),
+  };
+}
+
+/**
  * Diferencia en días calendario exactos (b - a), inmune a cambios de horario DST.
  */
 export function diffCalendarDays(startIso: string, endIso: string): number {

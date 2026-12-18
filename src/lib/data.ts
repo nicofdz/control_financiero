@@ -7,6 +7,7 @@ import { getVerifiedAuthUser } from "@/lib/supabase/auth-fast";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import {
   getCycleBoundsForDate,
+  getFollowingCycleBounds,
   getNextCycleBounds,
   getTodayChileIso,
   type CycleBounds,
@@ -189,12 +190,23 @@ export async function getAuthenticatedDashboardData(
       ? (cycles.find((c) => c.id === requestedCycleId) ?? null)
       : null) ?? defaultCycle;
 
-  const hasCurrentCycle = cycles.some(
-    (c) => c.start_date === currentBounds.startDate,
-  );
-  const hasNextCycle = cycles.some(
-    (c) => c.start_date === nextBounds.startDate,
-  );
+  const currentCoveringCycle =
+    cycles.find((c) => c.start_date <= todayIso && c.end_date >= todayIso) ??
+    null;
+  const hasCurrentCycle = Boolean(currentCoveringCycle);
+
+  // Si ya hay un ciclo cubriendo hoy (incluso con fechas personalizadas), el próximo parte el día siguiente a su término
+  const effectiveNextBounds = currentCoveringCycle
+    ? getFollowingCycleBounds(currentCoveringCycle.end_date)
+    : nextBounds;
+
+  const hasNextCycle = currentCoveringCycle
+    ? cycles.some((c) => c.start_date > currentCoveringCycle.end_date)
+    : cycles.some(
+        (c) =>
+          c.start_date <= effectiveNextBounds.startDate &&
+          c.end_date >= effectiveNextBounds.startDate,
+      );
 
   const totalSavedHistoricalClp = cycles
     .filter((c) => c.savings_transferred)
@@ -205,7 +217,7 @@ export async function getAuthenticatedDashboardData(
       user,
       todayIso,
       currentBounds,
-      nextBounds,
+      nextBounds: effectiveNextBounds,
       cycles,
       defaultCycleId: null,
       activeCycle: null,
@@ -254,7 +266,7 @@ export async function getAuthenticatedDashboardData(
     user,
     todayIso,
     currentBounds,
-    nextBounds,
+    nextBounds: effectiveNextBounds,
     cycles,
     defaultCycleId: defaultCycle?.id ?? null,
     activeCycle,

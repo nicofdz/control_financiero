@@ -132,9 +132,7 @@ function CycleManagerActive({
   const [fixedRecurring, setFixedRecurring] = useState(true);
   const [fixedError, setFixedError] = useState<string | null>(null);
 
-  const hasNextCycle = data.cycles.some(
-    (c) => c.start_date === data.nextBounds.startDate,
-  );
+  const hasNextCycle = data.hasNextCycle;
 
   const isDateRangeValid =
     Boolean(startDate) && Boolean(endDate) && endDate >= startDate;
@@ -185,6 +183,8 @@ function CycleManagerActive({
     setCycleMessage(null);
     const formData = new FormData();
     formData.set("targetMode", "next");
+    formData.set("startDate", data.nextBounds.startDate);
+    formData.set("endDate", data.nextBounds.endDate);
     formData.set("incomeClp", String(income || cycle.income_clp));
     formData.set("savingsGoalClp", String(savingsGoal));
     formData.set("antThresholdClp", String(antThreshold));

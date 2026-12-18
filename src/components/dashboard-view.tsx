@@ -134,8 +134,12 @@ function DashboardActiveView({ data }: DashboardViewProps) {
         : "border-emerald-500/40 bg-emerald-500/15 text-emerald-300";
 
   function handleQuickCreateCycle(targetMode: "current" | "next") {
+    const bounds =
+      targetMode === "next" ? data.nextBounds : data.currentBounds;
     const formData = new FormData();
     formData.set("targetMode", targetMode);
+    formData.set("startDate", bounds.startDate);
+    formData.set("endDate", bounds.endDate);
     formData.set("incomeClp", String(activeCycle.income_clp));
     formData.set("savingsGoalClp", String(activeCycle.savings_goal_clp));
     formData.set("antThresholdClp", String(activeCycle.ant_threshold_clp));
@@ -218,15 +222,15 @@ function DashboardActiveView({ data }: DashboardViewProps) {
         </section>
       )}
 
-      {/* Banner previo al pago: faltan <= 4 días para el 19 */}
+      {/* Banner previo al pago: faltan <= 4 días para el término del ciclo vigente */}
       {showPrepareNextBanner && (
         <section className="rounded-2xl border border-sky-500/35 bg-sky-500/10 p-3.5">
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="text-xs font-bold text-sky-300">
                 {daysToNextPayday === 1
-                  ? "Mañana es día 19 (nuevo ciclo)"
-                  : `Faltan ${daysToNextPayday} días para el 19`}
+                  ? "Mañana comienza tu próximo ciclo"
+                  : `Faltan ${daysToNextPayday} días para tu próximo ciclo`}
               </p>
               <p className="mt-0.5 text-[11px] text-slate-300">
                 Prepara el ciclo {formatChileDate(data.nextBounds.startDate)} →{" "}
@@ -347,7 +351,7 @@ function DashboardActiveView({ data }: DashboardViewProps) {
                 ? `Finalizó el ${formatChileDate(activeCycle.end_date)}`
                 : metrics.remainingDays === 1
                   ? "Último día del ciclo"
-                  : `Quedan ${metrics.remainingDays} días hasta el 18`}
+                  : `Quedan ${metrics.remainingDays} días (hasta ${formatChileDate(activeCycle.end_date)})`}
           </span>
           <span className="tabular-nums font-medium text-slate-300">
             Pago: {formatChileDate(metrics.nextPaydayIso)}
