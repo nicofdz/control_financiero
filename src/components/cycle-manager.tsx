@@ -24,6 +24,7 @@ import {
   toggleFixedExpensePaidAction,
 } from "@/app/actions";
 import {
+  diffDaysInclusive,
   formatChileDate,
   formatClp,
   parseClpInput,
@@ -82,6 +83,8 @@ function CycleManagerActive({
   const cycle = data.activeCycle!;
   const metrics = data.metrics!;
 
+  const [startDate, setStartDate] = useState(cycle.start_date);
+  const [endDate, setEndDate] = useState(cycle.end_date);
   const [income, setIncome] = useState(cycle.income_clp);
   const [savingsGoal, setSavingsGoal] = useState(cycle.savings_goal_clp);
   const [antThreshold, setAntThreshold] = useState(cycle.ant_threshold_clp);
@@ -102,10 +105,13 @@ function CycleManagerActive({
     (c) => c.start_date === data.nextBounds.startDate,
   );
 
+  const isDateRangeValid =
+    Boolean(startDate) && Boolean(endDate) && endDate >= startDate;
+  const previewTotalDays = isDateRangeValid
+    ? Math.max(1, diffDaysInclusive(startDate, endDate))
+    : metrics.totalDays;
   const previewFreeBudget = income - metrics.totalFixedClp - savingsGoal;
-  const previewDailyBase = Math.floor(
-    previewFreeBudget / Math.max(1, metrics.totalDays),
-  );
+  const previewDailyBase = Math.floor(previewFreeBudget / previewTotalDays);
 
   function applyPercent(pct: number) {
     if (income <= 0) return;
@@ -117,8 +123,17 @@ function CycleManagerActive({
     setCycleError(null);
     setCycleMessage(null);
 
+    if (!isDateRangeValid) {
+      setCycleError(
+        "La fecha de término no puede ser anterior a la fecha de inicio.",
+      );
+      return;
+    }
+
     const formData = new FormData();
     formData.set("cycleId", cycle.id);
+    formData.set("startDate", startDate);
+    formData.set("endDate", endDate);
     formData.set("incomeClp", String(income));
     formData.set("savingsGoalClp", String(savingsGoal));
     formData.set("antThresholdClp", String(antThreshold));
@@ -267,6 +282,58 @@ function CycleManagerActive({
         </h2>
 
         <form onSubmit={handleSaveCycle} className="space-y-3.5">
+          {/* Fechas editables de inicio y término del ciclo (visualizadas en formato chileno dd-mm-yyyy) */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label
+                htmlFor="cycle-start-date"
+                className="mb-1 flex items-center justify-between text-xs font-medium text-slate-300"
+              >
+                <span>Inicio</span>
+                <span className="tabular-nums text-[10px] text-emerald-400">
+                  {startDate ? formatChileDate(startDate) : "--"}
+                </span>
+              </label>
+              <input
+                id="cycle-start-date"
+                type="date"
+                required
+                value={startDate}
+                onChange={(e) => {
+                  setStartDate(e.target.value);
+                  setCycleError(null);
+                  setCycleMessage(null);
+                }}
+                className="w-full rounded-2xl border border-slate-800 bg-slate-950 px-3 py-2.5 text-xs font-semibold text-white outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="cycle-end-date"
+                className="mb-1 flex items-center justify-between text-xs font-medium text-slate-300"
+              >
+                <span>Término</span>
+                <span className="tabular-nums text-[10px] text-emerald-400">
+                  {endDate ? formatChileDate(endDate) : "--"}
+                </span>
+              </label>
+              <input
+                id="cycle-end-date"
+                type="date"
+                required
+                min={startDate || undefined}
+                value={endDate}
+                onChange={(e) => {
+                  setEndDate(e.target.value);
+                  setCycleError(null);
+                  setCycleMessage(null);
+                }}
+                className="w-full rounded-2xl border border-slate-800 bg-slate-950 px-3 py-2.5 text-xs font-semibold text-white outline-none focus:border-emerald-500"
+              />
+            </div>
+          </div>
+
           <div>
             <label
               htmlFor="cycle-income"
@@ -395,10 +462,17 @@ function CycleManagerActive({
               <span className="tabular-nums font-semibold text-slate-300">
                 {formatClp(previewDailyBase)}/día
               </span>{" "}
-              en {metrics.totalDays} días
+              en {previewTotalDays}{" "}
+              {previewTotalDays === 1 ? "día" : "días"}
             </p>
           </div>
 
+          {!isDateRangeValid && (
+            <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+              La fecha de término debe ser igual o posterior a la fecha de
+              inicio.
+            </p>
+          )}
           {cycleError && (
             <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
               {cycleError}
@@ -412,7 +486,7 @@ function CycleManagerActive({
 
           <button
             type="submit"
-            disabled={isPending}
+            disabled={isPending || !isDateRangeValid}
             className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 py-3 text-sm font-bold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
           >
             <Save className="h-4 w-4" />

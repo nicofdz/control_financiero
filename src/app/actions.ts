@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import {
   buildSpentAtIso,
+  formatChileDate,
   getCycleBoundsForDate,
   getNextCycleBounds,
   getTodayChileIso,
@@ -64,6 +65,8 @@ export async function saveCycleAction(formData: FormData): Promise<ActionResult>
 
   const cycleId = String(formData.get("cycleId") ?? "").trim();
   const targetMode = String(formData.get("targetMode") ?? "current"); // 'current' | 'next'
+  const rawStartDate = String(formData.get("startDate") ?? "").trim();
+  const rawEndDate = String(formData.get("endDate") ?? "").trim();
   const incomeClp = parseClpInput(String(formData.get("incomeClp") ?? "0"));
   const savingsGoalClp = parseClpInput(
     String(formData.get("savingsGoalClp") ?? "0"),
@@ -74,6 +77,23 @@ export async function saveCycleAction(formData: FormData): Promise<ActionResult>
   const antThresholdClp = Math.max(1000, antThresholdRaw || DEFAULT_ANT_THRESHOLD_CLP);
   const savingsTransferred = formData.get("savingsTransferred") === "true";
   const clonePreviousFixed = formData.get("clonePreviousFixed") === "true";
+
+  const isoRegex = /^\d{4}-\d{2}-\d{2}$/;
+  const hasCustomDates = Boolean(rawStartDate || rawEndDate);
+  if (hasCustomDates) {
+    if (!isoRegex.test(rawStartDate) || !isoRegex.test(rawEndDate)) {
+      return {
+        ok: false,
+        error: "Ingresa fechas válidas de inicio y término.",
+      };
+    }
+    if (rawEndDate < rawStartDate) {
+      return {
+        ok: false,
+        error: "La fecha de término no puede ser anterior a la fecha de inicio.",
+      };
+    }
+  }
 
   if (incomeClp <= 0) {
     return { ok: false, error: "Ingresa un sueldo líquido mayor a $0." };
@@ -88,18 +108,38 @@ export async function saveCycleAction(formData: FormData): Promise<ActionResult>
 
   // Actualizar ciclo existente
   if (cycleId) {
+    const updatePayload: {
+      income_clp: number;
+      savings_goal_clp: number;
+      ant_threshold_clp: number;
+      savings_transferred: boolean;
+      start_date?: string;
+      end_date?: string;
+    } = {
+      income_clp: incomeClp,
+      savings_goal_clp: savingsGoalClp,
+      ant_threshold_clp: antThresholdClp,
+      savings_transferred: savingsTransferred,
+    };
+
+    if (hasCustomDates) {
+      updatePayload.start_date = rawStartDate;
+      updatePayload.end_date = rawEndDate;
+    }
+
     const { error } = await supabase
       .from("cycles")
-      .update({
-        income_clp: incomeClp,
-        savings_goal_clp: savingsGoalClp,
-        ant_threshold_clp: antThresholdClp,
-        savings_transferred: savingsTransferred,
-      })
+      .update(updatePayload)
       .eq("id", cycleId)
       .eq("user_id", user.id);
 
     if (error) {
+      if (error.code === "23505" && hasCustomDates) {
+        return {
+          ok: false,
+          error: `Ya existe otro ciclo que parte el ${formatChileDate(rawStartDate)}. Elige otra fecha de inicio.`,
+        };
+      }
       return { ok: false, error: "No se pudo actualizar el ciclo." };
     }
 
@@ -107,20 +147,22 @@ export async function saveCycleAction(formData: FormData): Promise<ActionResult>
     return { ok: true, cycleId };
   }
 
-  // Crear nuevo ciclo (actual del 19 al 18, o próximo ciclo del 19)
+  // Crear nuevo ciclo (fechas personalizadas o por defecto del 19 al 18)
   const todayIso = getTodayChileIso();
-  const bounds =
+  const defaultBounds =
     targetMode === "next"
       ? getNextCycleBounds(todayIso)
       : getCycleBoundsForDate(todayIso);
+  const startDate = hasCustomDates ? rawStartDate : defaultBounds.startDate;
+  const endDate = hasCustomDates ? rawEndDate : defaultBounds.endDate;
 
   const { data: created, error } = await supabase
     .from("cycles")
     .upsert(
       {
         user_id: user.id,
-        start_date: bounds.startDate,
-        end_date: bounds.endDate,
+        start_date: startDate,
+        end_date: endDate,
         income_clp: incomeClp,
         savings_goal_clp: savingsGoalClp,
         ant_threshold_clp: antThresholdClp,
@@ -136,7 +178,7 @@ export async function saveCycleAction(formData: FormData): Promise<ActionResult>
   }
 
   if (clonePreviousFixed) {
-    await cloneRecurringFixedExpensesInternal(supabase, user.id, created.id, bounds.startDate);
+    await cloneRecurringFixedExpensesInternal(supabase, user.id, created.id, startDate);
   }
 
   revalidateAll();
