@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { getVerifiedAuthUser } from "@/lib/supabase/auth-fast";
 import {
   buildSpentAtIso,
   formatChileDate,
@@ -35,9 +36,7 @@ export interface CartolaImportResult extends ActionResult {
 
 async function requireUser() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getVerifiedAuthUser(supabase);
 
   if (!user) {
     redirect("/login");

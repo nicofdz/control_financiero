@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useOptimistic, useState, useTransition } from "react";
 import Link from "next/link";
 import { FileSpreadsheet, Flame, Sparkles, Trash2, TrendingUp } from "lucide-react";
 import type { DashboardPayload } from "@/lib/data";
@@ -12,7 +12,7 @@ import {
   formatClp,
   timestampToChileIsoDate,
 } from "@/lib/chile-time";
-import { isAntExpense } from "@/lib/finance";
+import { calculateCycleMetrics, isAntExpense } from "@/lib/finance";
 import { CategoryIcon } from "./category-icon";
 import { OnboardingCycleCard } from "./onboarding-cycle-card";
 
@@ -22,17 +22,42 @@ interface MovementsRadarProps {
 
 export function MovementsRadar({ data }: MovementsRadarProps) {
   const [filterMode, setFilterMode] = useState<string>("all"); // 'all' | 'ant' | categoryId
-  const [isPending, startTransition] = useTransition();
+  const [, startTransition] = useTransition();
 
-  const thresholdClp = data.metrics?.antRadar.thresholdClp ?? 7000;
+  const [optimisticExpenses, removeOptimisticExpense] = useOptimistic(
+    data.expenses,
+    (current, deletedId: string) => current.filter((e) => e.id !== deletedId),
+  );
+
+  const metrics = useMemo(() => {
+    if (!data.activeCycle) return null;
+    if (optimisticExpenses.length === data.expenses.length && data.metrics) {
+      return data.metrics;
+    }
+    return calculateCycleMetrics({
+      cycle: data.activeCycle,
+      fixedExpenses: data.fixedExpenses,
+      expenses: optimisticExpenses,
+      todayIso: data.todayIso,
+    });
+  }, [
+    data.activeCycle,
+    data.expenses.length,
+    data.metrics,
+    data.fixedExpenses,
+    data.todayIso,
+    optimisticExpenses,
+  ]);
+
+  const thresholdClp = metrics?.antRadar.thresholdClp ?? 7000;
 
   const filteredExpenses = useMemo(() => {
-    if (filterMode === "all") return data.expenses;
+    if (filterMode === "all") return optimisticExpenses;
     if (filterMode === "ant") {
-      return data.expenses.filter((e) => isAntExpense(e, thresholdClp));
+      return optimisticExpenses.filter((e) => isAntExpense(e, thresholdClp));
     }
-    return data.expenses.filter((e) => e.category_id === filterMode);
-  }, [data.expenses, filterMode, thresholdClp]);
+    return optimisticExpenses.filter((e) => e.category_id === filterMode);
+  }, [optimisticExpenses, filterMode, thresholdClp]);
 
   const groupedByDate = useMemo(() => {
     const groups = new Map<
@@ -58,7 +83,7 @@ export function MovementsRadar({ data }: MovementsRadarProps) {
     return Array.from(groups.values());
   }, [filteredExpenses]);
 
-  if (!data.activeCycle || !data.metrics) {
+  if (!data.activeCycle || !metrics) {
     return (
       <OnboardingCycleCard
         todayIso={data.todayIso}
@@ -68,7 +93,7 @@ export function MovementsRadar({ data }: MovementsRadarProps) {
     );
   }
 
-  const { metrics, todayIso, categories, activeCycle } = data;
+  const { todayIso, categories, activeCycle } = data;
   const cycleQuery =
     data.defaultCycleId && activeCycle.id !== data.defaultCycleId
       ? `?cycle=${activeCycle.id}`
@@ -194,7 +219,7 @@ export function MovementsRadar({ data }: MovementsRadarProps) {
               : "border-slate-800 bg-slate-900 text-slate-400"
           }`}
         >
-          Todos ({data.expenses.length})
+          Todos ({optimisticExpenses.length})
         </button>
         <button
           type="button"
@@ -290,13 +315,13 @@ export function MovementsRadar({ data }: MovementsRadarProps) {
                         </span>
                         <button
                           type="button"
-                          disabled={isPending}
                           onClick={() =>
                             startTransition(async () => {
+                              removeOptimisticExpense(exp.id);
                               await deleteExpenseAction(exp.id);
                             })
                           }
-                          className="rounded-lg p-1.5 text-slate-500 transition hover:bg-rose-500/10 hover:text-rose-400"
+                          className="rounded-lg p-1.5 text-slate-500 transition hover:bg-rose-500/10 hover:text-rose-400 active:scale-90"
                           aria-label="Eliminar gasto"
                         >
                           <Trash2 className="h-3.5 w-3.5" />

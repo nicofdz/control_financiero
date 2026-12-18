@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useOptimistic, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -16,6 +16,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type { DashboardPayload } from "@/lib/data";
+import type { FixedExpense } from "@/types/database";
 import {
   addFixedExpenseAction,
   clonePreviousFixedExpensesAction,
@@ -83,6 +84,36 @@ function CycleManagerActive({
   const cycle = data.activeCycle!;
   const metrics = data.metrics!;
 
+  type FixedOptimisticAction =
+    | { type: "toggle"; id: string; isPaid: boolean }
+    | { type: "delete"; id: string }
+    | { type: "add"; item: FixedExpense };
+
+  const [optimisticFixed, dispatchOptimisticFixed] = useOptimistic(
+    data.fixedExpenses,
+    (current: FixedExpense[], action: FixedOptimisticAction) => {
+      if (action.type === "toggle") {
+        return current.map((f) =>
+          f.id === action.id ? { ...f, is_paid: action.isPaid } : f,
+        );
+      }
+      if (action.type === "delete") {
+        return current.filter((f) => f.id !== action.id);
+      }
+      return [...current, action.item];
+    },
+  );
+
+  const optimisticTotalFixedClp = optimisticFixed.reduce(
+    (acc, f) => acc + f.amount_clp,
+    0,
+  );
+  const optimisticPaidFixedClp = optimisticFixed
+    .filter((f) => f.is_paid)
+    .reduce((acc, f) => acc + f.amount_clp, 0);
+  const optimisticPendingFixedClp =
+    optimisticTotalFixedClp - optimisticPaidFixedClp;
+
   const [startDate, setStartDate] = useState(cycle.start_date);
   const [endDate, setEndDate] = useState(cycle.end_date);
   const [income, setIncome] = useState(cycle.income_clp);
@@ -110,7 +141,7 @@ function CycleManagerActive({
   const previewTotalDays = isDateRangeValid
     ? Math.max(1, diffDaysInclusive(startDate, endDate))
     : metrics.totalDays;
-  const previewFreeBudget = income - metrics.totalFixedClp - savingsGoal;
+  const previewFreeBudget = income - optimisticTotalFixedClp - savingsGoal;
   const previewDailyBase = Math.floor(previewFreeBudget / previewTotalDays);
 
   function applyPercent(pct: number) {
@@ -179,23 +210,43 @@ function CycleManagerActive({
       return;
     }
 
+    const cleanName = fixedName.trim();
+    const parsedDueDay = fixedDueDay ? Number.parseInt(fixedDueDay, 10) : null;
+    const validDueDay =
+      parsedDueDay && parsedDueDay >= 1 && parsedDueDay <= 31
+        ? parsedDueDay
+        : null;
+
     const formData = new FormData();
     formData.set("cycleId", cycle.id);
-    formData.set("name", fixedName.trim());
+    formData.set("name", cleanName);
     formData.set("amountClp", String(fixedAmount));
     formData.set("dueDay", fixedDueDay);
     formData.set("isRecurring", String(fixedRecurring));
 
+    const tempItem: FixedExpense = {
+      id: `temp-${Date.now()}`,
+      user_id: cycle.user_id,
+      cycle_id: cycle.id,
+      name: cleanName,
+      amount_clp: fixedAmount,
+      is_paid: false,
+      is_recurring: fixedRecurring,
+      due_day: validDueDay,
+      created_at: new Date().toISOString(),
+    };
+
+    setFixedName("");
+    setFixedAmount(0);
+    setFixedDueDay("");
+    setFixedRecurring(true);
+
     startTransition(async () => {
+      dispatchOptimisticFixed({ type: "add", item: tempItem });
       const res = await addFixedExpenseAction(formData);
       if (!res.ok) {
         setFixedError(res.error ?? "No se pudo agregar el gasto fijo.");
-        return;
       }
-      setFixedName("");
-      setFixedAmount(0);
-      setFixedDueDay("");
-      setFixedRecurring(true);
     });
   }
 
@@ -436,9 +487,9 @@ function CycleManagerActive({
               </span>
             </div>
             <div className="flex justify-between text-slate-400">
-              <span>− Gastos fijos ({data.fixedExpenses.length})</span>
+              <span>− Gastos fijos ({optimisticFixed.length})</span>
               <span className="tabular-nums font-medium text-rose-300">
-                -{formatClp(metrics.totalFixedClp)}
+                -{formatClp(optimisticTotalFixedClp)}
               </span>
             </div>
             <div className="flex justify-between text-slate-400">
@@ -504,12 +555,12 @@ function CycleManagerActive({
               Gastos fijos del ciclo
             </h2>
             <p className="text-[11px] text-slate-400">
-              Pagados {formatClp(metrics.paidFixedClp)} · Pendientes{" "}
-              {formatClp(metrics.pendingFixedClp)}
+              Pagados {formatClp(optimisticPaidFixedClp)} · Pendientes{" "}
+              {formatClp(optimisticPendingFixedClp)}
             </p>
           </div>
 
-          {data.hasPreviousCycleFixed && data.fixedExpenses.length === 0 && (
+          {data.hasPreviousCycleFixed && optimisticFixed.length === 0 && (
             <button
               type="button"
               disabled={isPending}
@@ -587,74 +638,87 @@ function CycleManagerActive({
         </form>
 
         {/* Lista de gastos fijos */}
-        {data.fixedExpenses.length === 0 ? (
+        {optimisticFixed.length === 0 ? (
           <p className="py-3 text-center text-xs text-slate-500">
             No has cargado gastos fijos aún. Todo lo que agregues aquí se
             descuenta de inmediato de tu saldo libre.
           </p>
         ) : (
           <ul className="divide-y divide-slate-800/80">
-            {data.fixedExpenses.map((item) => (
-              <li
-                key={item.id}
-                className="flex items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0"
-              >
-                <button
-                  type="button"
-                  disabled={isPending}
-                  onClick={() =>
-                    startTransition(async () => {
-                      await toggleFixedExpensePaidAction(item.id, !item.is_paid);
-                    })
-                  }
-                  className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+            {optimisticFixed.map((item) => {
+              const isTemp = item.id.startsWith("temp-");
+              return (
+                <li
+                  key={item.id}
+                  className="flex items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0"
                 >
-                  {item.is_paid ? (
-                    <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" />
-                  ) : (
-                    <Circle className="h-5 w-5 shrink-0 text-slate-500" />
-                  )}
-                  <div className="min-w-0">
-                    <p
-                      className={`truncate text-sm font-medium ${
-                        item.is_paid
-                          ? "text-slate-500 line-through"
-                          : "text-slate-100"
-                      }`}
-                    >
-                      {item.name}
-                    </p>
-                    <p className="text-[11px] text-slate-500">
-                      {item.due_day ? `Vence día ${item.due_day}` : "Sin día fijo"}
-                      {item.is_recurring ? " · Recurrente" : ""}
-                    </p>
-                  </div>
-                </button>
-
-                <div className="flex shrink-0 items-center gap-2">
-                  <span
-                    className={`tabular-nums text-sm font-bold ${
-                      item.is_paid ? "text-slate-500" : "text-white"
-                    }`}
-                  >
-                    {formatClp(item.amount_clp)}
-                  </span>
                   <button
                     type="button"
-                    disabled={isPending}
-                    onClick={() =>
+                    disabled={isTemp}
+                    onClick={() => {
+                      const nextPaid = !item.is_paid;
                       startTransition(async () => {
-                        await deleteFixedExpenseAction(item.id);
-                      })
-                    }
-                    className="rounded-lg p-1.5 text-slate-500 transition hover:bg-rose-500/10 hover:text-rose-400"
-                    aria-label="Eliminar gasto fijo"
+                        dispatchOptimisticFixed({
+                          type: "toggle",
+                          id: item.id,
+                          isPaid: nextPaid,
+                        });
+                        await toggleFixedExpensePaidAction(item.id, nextPaid);
+                      });
+                    }}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left active:opacity-75"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    {item.is_paid ? (
+                      <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" />
+                    ) : (
+                      <Circle className="h-5 w-5 shrink-0 text-slate-500" />
+                    )}
+                    <div className="min-w-0">
+                      <p
+                        className={`truncate text-sm font-medium ${
+                          item.is_paid
+                            ? "text-slate-500 line-through"
+                            : "text-slate-100"
+                        }`}
+                      >
+                        {item.name}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {item.due_day ? `Vence día ${item.due_day}` : "Sin día fijo"}
+                        {item.is_recurring ? " · Recurrente" : ""}
+                      </p>
+                    </div>
                   </button>
-                </div>
-              </li>
-            ))}
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span
+                      className={`tabular-nums text-sm font-bold ${
+                        item.is_paid ? "text-slate-500" : "text-white"
+                      }`}
+                    >
+                      {formatClp(item.amount_clp)}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isTemp}
+                      onClick={() =>
+                        startTransition(async () => {
+                          dispatchOptimisticFixed({
+                            type: "delete",
+                            id: item.id,
+                          });
+                          await deleteFixedExpenseAction(item.id);
+                        })
+                      }
+                      className="rounded-lg p-1.5 text-slate-500 transition hover:bg-rose-500/10 hover:text-rose-400 disabled:opacity-40"
+                      aria-label="Eliminar gasto fijo"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>

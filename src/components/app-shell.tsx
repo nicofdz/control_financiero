@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -50,6 +50,7 @@ export function AppShell({
   const pathname = usePathname();
   const router = useRouter();
   const [modalOpen, setModalOpen] = useState(false);
+  const [isSwitchingCycle, startCycleTransition] = useTransition();
 
   const cycleQuery =
     activeCycle && activeCycle.id !== defaultCycleId
@@ -58,15 +59,23 @@ export function AppShell({
 
   function handleCycleSwitch(newCycleId: string) {
     const targetPath = pathname === "/historico" ? "/" : pathname;
-    if (newCycleId === defaultCycleId) {
-      router.push(targetPath);
-    } else {
-      router.push(`${targetPath}?cycle=${newCycleId}`);
-    }
+    const nextUrl =
+      newCycleId === defaultCycleId
+        ? targetPath
+        : `${targetPath}?cycle=${newCycleId}`;
+    startCycleTransition(() => {
+      router.push(nextUrl);
+    });
   }
 
   return (
     <div className="mx-auto flex min-h-screen max-w-lg flex-col bg-[#090d16]">
+      {/* Indicador sutil superior cuando se cambia de ciclo */}
+      {isSwitchingCycle && (
+        <div className="fixed top-0 right-0 left-0 z-50 h-0.5 overflow-hidden bg-emerald-500/20">
+          <div className="h-full w-1/2 animate-pulse bg-emerald-400" />
+        </div>
+      )}
       {/* Barra superior compacta con selector global de ciclos */}
       <header className="sticky top-0 z-30 border-b border-slate-800/70 bg-[#090d16]/90 px-4 py-3 backdrop-blur-md">
         <div className="flex items-center justify-between gap-2">
@@ -130,7 +139,8 @@ export function AppShell({
         <div className="mx-auto grid max-w-lg grid-cols-5 items-center px-1.5 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
           <Link
             href={`/${cycleQuery}`}
-            className={`flex flex-col items-center gap-1 rounded-xl py-1.5 text-[10px] font-medium transition ${
+            prefetch={true}
+            className={`flex flex-col items-center gap-1 rounded-xl py-1.5 text-[10px] font-medium transition active:scale-95 ${
               pathname === "/"
                 ? "text-emerald-400"
                 : "text-slate-400 hover:text-slate-200"
@@ -142,7 +152,8 @@ export function AppShell({
 
           <Link
             href={`/ciclo${cycleQuery}`}
-            className={`flex flex-col items-center gap-1 rounded-xl py-1.5 text-[10px] font-medium transition ${
+            prefetch={true}
+            className={`flex flex-col items-center gap-1 rounded-xl py-1.5 text-[10px] font-medium transition active:scale-95 ${
               pathname === "/ciclo"
                 ? "text-emerald-400"
                 : "text-slate-400 hover:text-slate-200"
@@ -154,7 +165,8 @@ export function AppShell({
 
           <Link
             href={`/movimientos${cycleQuery}`}
-            className={`flex flex-col items-center gap-1 rounded-xl py-1.5 text-[10px] font-medium transition ${
+            prefetch={true}
+            className={`flex flex-col items-center gap-1 rounded-xl py-1.5 text-[10px] font-medium transition active:scale-95 ${
               pathname === "/movimientos"
                 ? "text-emerald-400"
                 : "text-slate-400 hover:text-slate-200"
@@ -166,7 +178,8 @@ export function AppShell({
 
           <Link
             href={`/historico${cycleQuery}`}
-            className={`flex flex-col items-center gap-1 rounded-xl py-1.5 text-[10px] font-medium transition ${
+            prefetch={true}
+            className={`flex flex-col items-center gap-1 rounded-xl py-1.5 text-[10px] font-medium transition active:scale-95 ${
               pathname === "/historico"
                 ? "text-emerald-400"
                 : "text-slate-400 hover:text-slate-200"

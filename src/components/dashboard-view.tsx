@@ -1,6 +1,6 @@
 "use client";
 
-import { useTransition } from "react";
+import { useMemo, useOptimistic, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -31,6 +31,7 @@ import {
   formatClp,
   timestampToChileIsoDate,
 } from "@/lib/chile-time";
+import { calculateCycleMetrics } from "@/lib/finance";
 import { CategoryIcon } from "./category-icon";
 import { OnboardingCycleCard } from "./onboarding-cycle-card";
 
@@ -41,9 +42,6 @@ interface DashboardViewProps {
 const PAYDAY_REMINDER_WINDOW_DAYS = 4;
 
 export function DashboardView({ data }: DashboardViewProps) {
-  const router = useRouter();
-  const [isPending, startTransition] = useTransition();
-
   if (!data.activeCycle || !data.metrics) {
     return (
       <OnboardingCycleCard
@@ -54,8 +52,53 @@ export function DashboardView({ data }: DashboardViewProps) {
     );
   }
 
-  const { activeCycle, metrics, expenses, totalSavedHistoricalClp, todayIso } =
-    data;
+  return <DashboardActiveView data={data} />;
+}
+
+function DashboardActiveView({ data }: DashboardViewProps) {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+  const activeCycle = data.activeCycle!;
+  const { todayIso } = data;
+
+  const [optimisticSavingsTransferred, setOptimisticSavingsTransferred] =
+    useOptimistic(
+      activeCycle.savings_transferred,
+      (_current: boolean, next: boolean) => next,
+    );
+
+  const [optimisticExpenses, removeOptimisticExpense] = useOptimistic(
+    data.expenses,
+    (current, deletedId: string) => current.filter((e) => e.id !== deletedId),
+  );
+
+  // Recalcular métricas al instante (0 ms) si se borró un gasto de forma optimista
+  const metrics = useMemo(() => {
+    if (optimisticExpenses.length === data.expenses.length && data.metrics) {
+      return data.metrics;
+    }
+    return calculateCycleMetrics({
+      cycle: activeCycle,
+      fixedExpenses: data.fixedExpenses,
+      expenses: optimisticExpenses,
+      todayIso,
+    });
+  }, [
+    optimisticExpenses,
+    data.expenses.length,
+    data.metrics,
+    activeCycle,
+    data.fixedExpenses,
+    todayIso,
+  ]);
+
+  const savingsDelta =
+    optimisticSavingsTransferred === activeCycle.savings_transferred
+      ? 0
+      : optimisticSavingsTransferred
+        ? activeCycle.savings_goal_clp
+        : -activeCycle.savings_goal_clp;
+  const totalSavedHistoricalClp = data.totalSavedHistoricalClp + savingsDelta;
 
   const isOverToday = metrics.remainingTodayClp < 0;
   const isUpcoming = metrics.lifecycle === "upcoming";
@@ -63,7 +106,7 @@ export function DashboardView({ data }: DashboardViewProps) {
   const isViewingOtherCycle =
     data.defaultCycleId !== null && activeCycle.id !== data.defaultCycleId;
   const cycleQuery = isViewingOtherCycle ? `?cycle=${activeCycle.id}` : "";
-  const recentExpenses = expenses.slice(0, 6);
+  const recentExpenses = optimisticExpenses.slice(0, 6);
 
   const daysToNextPayday = diffCalendarDays(todayIso, data.nextBounds.startDate);
   const showStartCurrentBanner = !data.hasCurrentCycle;
@@ -110,16 +153,16 @@ export function DashboardView({ data }: DashboardViewProps) {
   }
 
   function handleToggleSavings() {
+    const nextValue = !optimisticSavingsTransferred;
     startTransition(async () => {
-      await toggleSavingsTransferredAction(
-        activeCycle.id,
-        !activeCycle.savings_transferred,
-      );
+      setOptimisticSavingsTransferred(nextValue);
+      await toggleSavingsTransferredAction(activeCycle.id, nextValue);
     });
   }
 
   function handleDeleteExpense(id: string) {
     startTransition(async () => {
+      removeOptimisticExpense(id);
       await deleteExpenseAction(id);
     });
   }
@@ -318,7 +361,7 @@ export function DashboardView({ data }: DashboardViewProps) {
           <div className="flex items-start gap-3">
             <div
               className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-                activeCycle.savings_transferred
+                optimisticSavingsTransferred
                   ? "bg-emerald-500/20 text-emerald-400"
                   : "bg-amber-500/15 text-amber-400"
               }`}
@@ -345,15 +388,15 @@ export function DashboardView({ data }: DashboardViewProps) {
 
           <button
             type="button"
-            disabled={isPending || activeCycle.savings_goal_clp <= 0}
+            disabled={activeCycle.savings_goal_clp <= 0}
             onClick={handleToggleSavings}
             className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition active:scale-95 disabled:opacity-50 ${
-              activeCycle.savings_transferred
+              optimisticSavingsTransferred
                 ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                 : "border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20"
             }`}
           >
-            {activeCycle.savings_transferred ? (
+            {optimisticSavingsTransferred ? (
               <>
                 <CheckCircle2 className="h-4 w-4" />
                 Apartado
