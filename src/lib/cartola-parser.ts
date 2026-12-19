@@ -351,9 +351,41 @@ export function parseBankStatementMatrix(params: {
     };
   }
 
-  // Detectar si la cartola viene ordenada de más reciente a más antigua (Banco de Chile)
-  const isDescendingOrder =
-    rawRows.length > 1 && rawRows[0].isoDate >= rawRows[rawRows.length - 1].isoDate;
+  // Detectar orden cronológico de la cartola (descendente = más reciente arriba, típico Banco de Chile)
+  let detectedOrder: "desc" | "asc" | "unknown" = "unknown";
+  if (rawRows.length > 1) {
+    const firstDate = rawRows[0].isoDate;
+    const lastDate = rawRows[rawRows.length - 1].isoDate;
+    if (firstDate > lastDate) {
+      detectedOrder = "desc";
+    } else if (firstDate < lastDate) {
+      detectedOrder = "asc";
+    } else {
+      // Mismo día en todas las filas: inferir por progresión de saldo si existe columna Saldo
+      let descMatches = 0;
+      let ascMatches = 0;
+      for (let i = 0; i < rawRows.length - 1; i++) {
+        const curr = rawRows[i];
+        const next = rawRows[i + 1];
+        if (curr.balanceAfterClp === null || next.balanceAfterClp === null) {
+          continue;
+        }
+        const currDelta = curr.creditClp - curr.debitClp;
+        const nextDelta = next.creditClp - next.debitClp;
+        if (next.balanceAfterClp + currDelta === curr.balanceAfterClp) {
+          descMatches += 1;
+        }
+        if (curr.balanceAfterClp + nextDelta === next.balanceAfterClp) {
+          ascMatches += 1;
+        }
+      }
+      if (descMatches > ascMatches) {
+        detectedOrder = "desc";
+      } else if (ascMatches > descMatches) {
+        detectedOrder = "asc";
+      }
+    }
+  }
 
   // Buscar fila de pago de sueldo dentro del ciclo (o en la fecha de inicio)
   const salaryRowIndex = rawRows.findIndex(
@@ -396,10 +428,16 @@ export function parseBankStatementMatrix(params: {
     const isSalary = idx === salaryRowIndex;
 
     let isBeforeSalary = false;
-    if (salaryRowIndex !== -1 && idx !== salaryRowIndex) {
-      isBeforeSalary = isDescendingOrder
-        ? idx > salaryRowIndex
-        : idx < salaryRowIndex;
+    if (salaryRow && salaryRowIndex !== -1 && idx !== salaryRowIndex) {
+      if (row.isoDate < salaryRow.isoDate) {
+        isBeforeSalary = true;
+      } else if (row.isoDate > salaryRow.isoDate) {
+        isBeforeSalary = false;
+      } else if (detectedOrder === "desc") {
+        isBeforeSalary = idx > salaryRowIndex;
+      } else if (detectedOrder === "asc") {
+        isBeforeSalary = idx < salaryRowIndex;
+      }
     }
 
     const inCycleRange =

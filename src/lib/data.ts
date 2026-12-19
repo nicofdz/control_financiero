@@ -16,6 +16,8 @@ import { calculateCycleMetrics, type CycleMetrics } from "@/lib/finance";
 import {
   calculateHistoricalSummary,
   type HistoricalSummary,
+  type MinimalExpenseRow,
+  type MinimalFixedRow,
 } from "@/lib/history";
 import {
   DEFAULT_CATEGORIES_SEED,
@@ -25,6 +27,8 @@ import {
   type ExpenseWithCategory,
   type FixedExpense,
 } from "@/types/database";
+
+const PAGE_SIZE = 1000;
 
 export interface DashboardPayload {
   user: {
@@ -76,10 +80,35 @@ function resolveDefaultCycle(
 }
 
 /**
- * Carga toda la fotografía financiera del usuario en UNA sola ronda paralela (Promise.all),
- * deduplicada por request con React cache() y autenticada localmente con getClaims().
+ * Pagina automáticamente consultas a PostgREST para no truncar silenciosamente
+ * en el límite por defecto de 1.000 filas.
  */
-const loadUserFinancialSnapshot = cache(async () => {
+async function fetchAllRows<T>(
+  buildQuery: (
+    from: number,
+    to: number,
+  ) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+  label: string,
+): Promise<T[]> {
+  const rows: T[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const to = from + PAGE_SIZE - 1;
+    const { data, error } = await buildQuery(from, to);
+    if (error) {
+      throw new Error(`No se pudo cargar ${label}: ${error.message}`);
+    }
+    if (!data || data.length === 0) break;
+    rows.push(...data);
+    if (data.length < PAGE_SIZE) break;
+  }
+  return rows;
+}
+
+/**
+ * Carga ciclos y categorías del usuario en paralelo, deduplicado por request con React cache()
+ * y autenticado localmente con getClaims(). Propaga errores reales en vez de ocultarlos como vacíos.
+ */
+const loadCoreUserContext = cache(async () => {
   if (!isSupabaseConfigured()) {
     return null;
   }
@@ -97,45 +126,36 @@ const loadUserFinancialSnapshot = cache(async () => {
   const currentBounds = getCycleBoundsForDate(todayIso);
   const nextBounds = getNextCycleBounds(todayIso);
 
-  const [cyclesResult, categoriesResult, fixedResult, expensesResult] =
-    await Promise.all([
-      supabase
-        .from("cycles")
-        .select(
-          "id, user_id, start_date, end_date, income_clp, savings_goal_clp, savings_transferred, ant_threshold_clp, notes, created_at, updated_at",
-        )
-        .eq("user_id", user.id)
-        .order("start_date", { ascending: false }),
-      supabase
-        .from("categories")
-        .select(
-          "id, user_id, name, slug, icon, color, is_ant_prone, sort_order, created_at",
-        )
-        .eq("user_id", user.id)
-        .order("sort_order", { ascending: true }),
-      supabase
-        .from("fixed_expenses")
-        .select(
-          "id, user_id, cycle_id, name, amount_clp, is_paid, is_recurring, due_day, created_at",
-        )
-        .eq("user_id", user.id)
-        .order("is_paid", { ascending: true })
-        .order("due_day", { ascending: true, nullsFirst: false })
-        .order("created_at", { ascending: true }),
-      supabase
-        .from("expenses")
-        .select(
-          "id, user_id, cycle_id, category_id, amount_clp, note, spent_at, created_at",
-        )
-        .eq("user_id", user.id)
-        .order("spent_at", { ascending: false }),
-    ]);
+  const [cyclesResult, categoriesResult] = await Promise.all([
+    supabase
+      .from("cycles")
+      .select(
+        "id, user_id, start_date, end_date, income_clp, savings_goal_clp, savings_transferred, ant_threshold_clp, notes, created_at, updated_at",
+      )
+      .eq("user_id", user.id)
+      .order("start_date", { ascending: false }),
+    supabase
+      .from("categories")
+      .select(
+        "id, user_id, name, slug, icon, color, is_ant_prone, sort_order, created_at",
+      )
+      .eq("user_id", user.id)
+      .order("sort_order", { ascending: true }),
+  ]);
+
+  if (cyclesResult.error) {
+    throw new Error(
+      `No se pudieron cargar tus ciclos: ${cyclesResult.error.message}`,
+    );
+  }
+  if (categoriesResult.error) {
+    throw new Error(
+      `No se pudieron cargar tus categorías: ${categoriesResult.error.message}`,
+    );
+  }
 
   const cycles: Cycle[] = (cyclesResult.data ?? []) as Cycle[];
   let categories: Category[] = (categoriesResult.data ?? []) as Category[];
-  const allFixedExpenses: FixedExpense[] = (fixedResult.data ??
-    []) as FixedExpense[];
-  const allExpenses: Expense[] = (expensesResult.data ?? []) as Expense[];
 
   // Semilla de respaldo solo si el usuario nunca tuvo categorías
   if (categories.length === 0) {
@@ -143,46 +163,49 @@ const loadUserFinancialSnapshot = cache(async () => {
       ...c,
       user_id: user.id,
     }));
-    const { data: inserted } = await supabase
+    const { data: inserted, error: seedError } = await supabase
       .from("categories")
       .upsert(seedRows, { onConflict: "user_id,slug" })
       .select(
         "id, user_id, name, slug, icon, color, is_ant_prone, sort_order, created_at",
       )
       .order("sort_order", { ascending: true });
+    if (seedError) {
+      throw new Error(
+        `No se pudieron inicializar tus categorías: ${seedError.message}`,
+      );
+    }
     if (inserted) {
       categories = inserted as Category[];
     }
   }
 
   return {
+    supabase,
     user,
     todayIso,
     currentBounds,
     nextBounds,
     cycles,
     categories,
-    allFixedExpenses,
-    allExpenses,
   };
 });
 
 export async function getAuthenticatedDashboardData(
   requestedCycleId?: string | null,
 ): Promise<DashboardPayload | null> {
-  const snapshot = await loadUserFinancialSnapshot();
-  if (!snapshot) return null;
+  const ctx = await loadCoreUserContext();
+  if (!ctx) return null;
 
   const {
+    supabase,
     user,
     todayIso,
     currentBounds,
     nextBounds,
     cycles,
     categories,
-    allFixedExpenses,
-    allExpenses,
-  } = snapshot;
+  } = ctx;
 
   const defaultCycle = resolveDefaultCycle(cycles, todayIso, nextBounds);
   const activeCycle =
@@ -232,28 +255,70 @@ export async function getAuthenticatedDashboardData(
     };
   }
 
-  const fixedExpenses = allFixedExpenses.filter(
-    (f) => f.cycle_id === activeCycle.id,
-  );
-
-  const categoryById = new Map(categories.map((c) => [c.id, c]));
-  const expenses: ExpenseWithCategory[] = allExpenses
-    .filter((e) => e.cycle_id === activeCycle.id)
-    .map((row) => ({
-      ...row,
-      category: row.category_id
-        ? (categoryById.get(row.category_id) ?? null)
-        : null,
-    }));
-
   const previousCycle = cycles.find(
     (c) => c.start_date < activeCycle.start_date,
   );
-  const hasPreviousCycleFixed = previousCycle
-    ? allFixedExpenses.some(
-        (f) => f.cycle_id === previousCycle.id && f.is_recurring,
-      )
-    : false;
+
+  // Cargar SOLO los fijos y gastos del ciclo activo (+ verificación ligera de fijos del ciclo anterior)
+  const [fixedExpenses, rawExpenses, prevFixedCheck] = await Promise.all([
+    fetchAllRows<FixedExpense>(
+      (from, to) =>
+        supabase
+          .from("fixed_expenses")
+          .select(
+            "id, user_id, cycle_id, name, amount_clp, is_paid, is_recurring, due_day, created_at",
+          )
+          .eq("user_id", user.id)
+          .eq("cycle_id", activeCycle.id)
+          .order("is_paid", { ascending: true })
+          .order("due_day", { ascending: true, nullsFirst: false })
+          .order("created_at", { ascending: true })
+          .order("id", { ascending: true })
+          .range(from, to),
+      "gastos fijos",
+    ),
+    fetchAllRows<Expense>(
+      (from, to) =>
+        supabase
+          .from("expenses")
+          .select(
+            "id, user_id, cycle_id, category_id, amount_clp, note, spent_at, created_at",
+          )
+          .eq("user_id", user.id)
+          .eq("cycle_id", activeCycle.id)
+          .order("spent_at", { ascending: false })
+          .order("id", { ascending: false })
+          .range(from, to),
+      "gastos del ciclo",
+    ),
+    previousCycle
+      ? supabase
+          .from("fixed_expenses")
+          .select("id")
+          .eq("user_id", user.id)
+          .eq("cycle_id", previousCycle.id)
+          .eq("is_recurring", true)
+          .limit(1)
+      : Promise.resolve({ data: null, error: null }),
+  ]);
+
+  if (prevFixedCheck.error) {
+    throw new Error(
+      `No se pudieron revisar los gastos fijos previos: ${prevFixedCheck.error.message}`,
+    );
+  }
+
+  const categoryById = new Map(categories.map((c) => [c.id, c]));
+  const expenses: ExpenseWithCategory[] = rawExpenses.map((row) => ({
+    ...row,
+    category: row.category_id
+      ? (categoryById.get(row.category_id) ?? null)
+      : null,
+  }));
+
+  const hasPreviousCycleFixed = Boolean(
+    prevFixedCheck.data && prevFixedCheck.data.length > 0,
+  );
 
   const metrics = calculateCycleMetrics({
     cycle: activeCycle,
@@ -284,25 +349,48 @@ export async function getAuthenticatedDashboardData(
 export async function getAuthenticatedHistoryData(
   requestedCycleId?: string | null,
 ): Promise<HistoryPayload | null> {
-  const snapshot = await loadUserFinancialSnapshot();
-  if (!snapshot) return null;
+  const ctx = await loadCoreUserContext();
+  if (!ctx) return null;
 
   const {
+    supabase,
     user,
     todayIso,
     currentBounds,
     nextBounds,
     cycles,
     categories,
-    allFixedExpenses,
-    allExpenses,
-  } = snapshot;
+  } = ctx;
 
   const defaultCycle = resolveDefaultCycle(cycles, todayIso, nextBounds);
   const activeCycle =
     (requestedCycleId
       ? (cycles.find((c) => c.id === requestedCycleId) ?? null)
       : null) ?? defaultCycle;
+
+  // En histórico solo necesitamos cycle_id y amount_clp, paginados sin límite de 1.000 filas
+  const [allFixedExpenses, allExpenses] = await Promise.all([
+    fetchAllRows<MinimalFixedRow>(
+      (from, to) =>
+        supabase
+          .from("fixed_expenses")
+          .select("cycle_id, amount_clp")
+          .eq("user_id", user.id)
+          .order("id", { ascending: true })
+          .range(from, to),
+      "histórico de gastos fijos",
+    ),
+    fetchAllRows<MinimalExpenseRow>(
+      (from, to) =>
+        supabase
+          .from("expenses")
+          .select("cycle_id, amount_clp")
+          .eq("user_id", user.id)
+          .order("id", { ascending: true })
+          .range(from, to),
+      "histórico de gastos",
+    ),
+  ]);
 
   const summary = calculateHistoricalSummary({
     cycles,

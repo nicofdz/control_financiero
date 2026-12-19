@@ -13,7 +13,6 @@ import {
   Plus,
   Receipt,
   Save,
-  Trash2,
 } from "lucide-react";
 import type { DashboardPayload } from "@/lib/data";
 import type { FixedExpense } from "@/types/database";
@@ -30,6 +29,7 @@ import {
   formatClp,
   parseClpInput,
 } from "@/lib/chile-time";
+import { ConfirmDeleteButton } from "./confirm-delete-button";
 import { OnboardingCycleCard } from "./onboarding-cycle-card";
 
 interface CycleManagerProps {
@@ -698,10 +698,9 @@ function CycleManagerActive({
                     >
                       {formatClp(item.amount_clp)}
                     </span>
-                    <button
-                      type="button"
+                    <ConfirmDeleteButton
                       disabled={isTemp}
-                      onClick={() =>
+                      onConfirm={() =>
                         startTransition(async () => {
                           dispatchOptimisticFixed({
                             type: "delete",
@@ -710,11 +709,8 @@ function CycleManagerActive({
                           await deleteFixedExpenseAction(item.id);
                         })
                       }
-                      className="rounded-lg p-1.5 text-slate-500 transition hover:bg-rose-500/10 hover:text-rose-400 disabled:opacity-40"
-                      aria-label="Eliminar gasto fijo"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                      ariaLabel="Eliminar gasto fijo"
+                    />
                   </div>
                 </li>
               );

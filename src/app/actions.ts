@@ -295,12 +295,36 @@ export async function addExpenseAction(formData: FormData): Promise<ActionResult
     return { ok: false, error: "Ingresa un monto mayor a $0." };
   }
 
+  const [cycleCheck, categoryCheck] = await Promise.all([
+    supabase
+      .from("cycles")
+      .select("id")
+      .eq("id", cycleId)
+      .eq("user_id", user.id)
+      .maybeSingle(),
+    categoryId
+      ? supabase
+          .from("categories")
+          .select("id")
+          .eq("id", categoryId)
+          .eq("user_id", user.id)
+          .maybeSingle()
+      : Promise.resolve({ data: { id: null }, error: null }),
+  ]);
+
+  if (cycleCheck.error || !cycleCheck.data) {
+    return { ok: false, error: "El ciclo seleccionado no es válido." };
+  }
+
+  const verifiedCategoryId =
+    categoryId && !categoryCheck.error && categoryCheck.data ? categoryId : null;
+
   const spentAt = buildSpentAtIso(spentDate);
 
   const { error } = await supabase.from("expenses").insert({
     user_id: user.id,
     cycle_id: cycleId,
-    category_id: categoryId,
+    category_id: verifiedCategoryId,
     amount_clp: amountClp,
     note,
     spent_at: spentAt,
@@ -355,6 +379,17 @@ export async function addFixedExpenseAction(
   }
   if (amountClp <= 0) {
     return { ok: false, error: "El monto debe ser mayor a $0." };
+  }
+
+  const { data: cycleCheck, error: cycleCheckError } = await supabase
+    .from("cycles")
+    .select("id")
+    .eq("id", cycleId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (cycleCheckError || !cycleCheck) {
+    return { ok: false, error: "El ciclo seleccionado no es válido." };
   }
 
   const { error } = await supabase.from("fixed_expenses").insert({
@@ -438,16 +473,23 @@ export async function importCartolaMovementsAction(payload: {
     };
   }
 
-  const { data: cycle } = await supabase
-    .from("cycles")
-    .select("id, income_clp")
-    .eq("id", cycleId)
-    .eq("user_id", user.id)
-    .single();
+  const [{ data: cycle }, { data: userCategories }] = await Promise.all([
+    supabase
+      .from("cycles")
+      .select("id, income_clp")
+      .eq("id", cycleId)
+      .eq("user_id", user.id)
+      .maybeSingle(),
+    supabase.from("categories").select("id").eq("user_id", user.id),
+  ]);
 
   if (!cycle) {
     return { ok: false, error: "No se encontró el ciclo seleccionado." };
   }
+
+  const validCategoryIds = new Set(
+    (userCategories ?? []).map((c: { id: string }) => c.id),
+  );
 
   const variableRows: Array<{
     user_id: string;
@@ -499,11 +541,15 @@ export async function importCartolaMovementsAction(payload: {
       const seq = perDateIndex.get(isoDate) ?? 0;
       perDateIndex.set(isoDate, seq + 1);
       const spacedMs = new Date(baseIso).getTime() + seq * 5 * 60_000;
+      const safeCategoryId =
+        raw.categoryId && validCategoryIds.has(raw.categoryId)
+          ? raw.categoryId
+          : null;
 
       variableRows.push({
         user_id: user.id,
         cycle_id: cycleId,
-        category_id: raw.categoryId || null,
+        category_id: safeCategoryId,
         amount_clp: amountClp,
         note: cleanNote,
         spent_at: new Date(spacedMs).toISOString(),
@@ -511,18 +557,36 @@ export async function importCartolaMovementsAction(payload: {
     }
   }
 
+  let insertedExpenseIds: string[] = [];
+  let insertedFixedIds: string[] = [];
+
   if (variableRows.length > 0) {
-    const { error: varErr } = await supabase.from("expenses").insert(variableRows);
+    const { data: insertedVars, error: varErr } = await supabase
+      .from("expenses")
+      .insert(variableRows)
+      .select("id");
     if (varErr) {
       return { ok: false, error: "Error al insertar los gastos variables." };
     }
+    insertedExpenseIds = (insertedVars ?? []).map((r: { id: string }) => r.id);
   }
 
   if (fixedRows.length > 0) {
-    const { error: fixErr } = await supabase.from("fixed_expenses").insert(fixedRows);
+    const { data: insertedFix, error: fixErr } = await supabase
+      .from("fixed_expenses")
+      .insert(fixedRows)
+      .select("id");
     if (fixErr) {
+      if (insertedExpenseIds.length > 0) {
+        await supabase
+          .from("expenses")
+          .delete()
+          .in("id", insertedExpenseIds)
+          .eq("user_id", user.id);
+      }
       return { ok: false, error: "Error al insertar los gastos fijos." };
     }
+    insertedFixedIds = (insertedFix ?? []).map((r: { id: string }) => r.id);
   }
 
   const baseIncome =
@@ -538,9 +602,24 @@ export async function importCartolaMovementsAction(payload: {
       .eq("id", cycleId)
       .eq("user_id", user.id);
     if (incErr) {
+      if (insertedExpenseIds.length > 0) {
+        await supabase
+          .from("expenses")
+          .delete()
+          .in("id", insertedExpenseIds)
+          .eq("user_id", user.id);
+      }
+      if (insertedFixedIds.length > 0) {
+        await supabase
+          .from("fixed_expenses")
+          .delete()
+          .in("id", insertedFixedIds)
+          .eq("user_id", user.id);
+      }
       return {
         ok: false,
-        error: "Se importaron los gastos, pero falló la actualización del ingreso.",
+        error:
+          "Falló la actualización del ingreso y se revirtió la importación. Intenta nuevamente.",
       };
     }
   }

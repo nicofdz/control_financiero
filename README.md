@@ -1,36 +1,43 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Control Monetario (CLP)
 
-## Getting Started
+Aplicación web PWA mobile-first para controlar gastos diarios en pesos chilenos (**CLP**), organizada en **ciclos de pago del día 19 al 18** (`America/Santiago`), con protección de ahorro, radar de gastos hormiga, histórico con promedios e importador de cartolas bancarias Excel/CSV.
 
-First, run the development server:
+## Stack
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+- **Next.js 16.5** (App Router, `cacheComponents`, `partialPrefetching`, `proxy.ts`)
+- **React 19** (`useOptimistic`, `useTransition`)
+- **Tailwind CSS 4** (`@tailwindcss/turbopack`)
+- **Supabase** (Auth con `getClaims()` local + PostgreSQL con Row Level Security endurecida)
+- **SheetJS (`xlsx`)** para lectura 100% client-side de cartolas `.xls` / `.xlsx` / `.csv`
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Configuración local
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+1. **Instala dependencias:**
+   ```bash
+   npm install
+   ```
+2. **Aplica el esquema en Supabase:**
+   Abre el SQL Editor de tu proyecto en Supabase y ejecuta [supabase/schema.sql](./supabase/schema.sql).
+3. **Configura tus variables de entorno:**
+   ```bash
+   cp .env.example .env.local
+   ```
+   Completa `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_ANON_KEY` (o usa `vercel env pull .env.local`).
+4. **Inicia el servidor de desarrollo:**
+   ```bash
+   npm run dev
+   ```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Scripts disponibles
 
-## Learn More
+- `npm run dev` — servidor de desarrollo en `http://localhost:3000`
+- `npm run build` — build de producción
+- `npm run start` — ejecuta el build de producción
+- `npm run lint` — análisis estático con ESLint
+- `npm test` — ejecuta pruebas unitarias de la lógica de dominio (`chile-time`, `finance`, `history`, `cartola-parser`)
 
-To learn more about Next.js, take a look at the following resources:
+## Despliegue en Vercel
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. Conecta el repositorio en Vercel.
+2. Configura `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_ANON_KEY` en Production y Preview.
+3. En Supabase Auth (`URL Configuration`), agrega la URL de producción y `/auth/callback` como Redirect URL.

@@ -1,20 +1,22 @@
 "use client";
 
-import { useState, useTransition } from "react";
-import { Calendar, Check, Sparkles, X } from "lucide-react";
+import { useEffect, useState, useTransition } from "react";
+import { AlertTriangle, Calendar, Check, Sparkles, X } from "lucide-react";
 import type { Category } from "@/types/database";
 import { addExpenseAction } from "@/app/actions";
 import {
   formatChileDate,
   formatClp,
+  getTodayChileIso,
   parseClpInput,
 } from "@/lib/chile-time";
 import { CategoryIcon } from "./category-icon";
 
 interface QuickExpenseModalProps {
-  open: boolean;
   onClose: () => void;
   cycleId: string;
+  cycleStartDate?: string;
+  cycleEndDate?: string;
   categories: Category[];
   todayIso: string;
   remainingTodayClp: number | null;
@@ -30,29 +32,45 @@ function formatNumberLive(value: number): string {
 }
 
 export function QuickExpenseModal({
-  open,
   onClose,
   cycleId,
+  cycleStartDate,
+  cycleEndDate,
   categories,
   todayIso,
   remainingTodayClp,
 }: QuickExpenseModalProps) {
+  const [liveTodayIso] = useState(() => getTodayChileIso() || todayIso);
   const [amount, setAmount] = useState<number>(0);
   const [categoryId, setCategoryId] = useState<string>(
     categories[0]?.id ?? "",
   );
   const [note, setNote] = useState("");
-  const [spentDate, setSpentDate] = useState(todayIso);
+  const [spentDate, setSpentDate] = useState(liveTodayIso);
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
-  if (!open) return null;
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape" && !isPending) {
+        onClose();
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isPending, onClose]);
 
   const projectedRemainingToday =
     remainingTodayClp !== null && spentDate === todayIso
       ? remainingTodayClp - amount
       : null;
+
+  const isOutsideCycleRange = Boolean(
+    cycleStartDate &&
+      cycleEndDate &&
+      (spentDate < cycleStartDate || spentDate > cycleEndDate),
+  );
 
   function handleAmountChange(raw: string) {
     setAmount(parseClpInput(raw));
@@ -62,15 +80,6 @@ export function QuickExpenseModal({
   function handleAddChip(delta: number) {
     setAmount((prev) => prev + delta);
     setError(null);
-  }
-
-  function resetAndClose() {
-    setAmount(0);
-    setNote("");
-    setSpentDate(todayIso);
-    setShowDatePicker(false);
-    setError(null);
-    onClose();
   }
 
   function handleSubmit(e: React.FormEvent) {
@@ -93,7 +102,7 @@ export function QuickExpenseModal({
         setError(result.error ?? "No se pudo guardar el gasto.");
         return;
       }
-      resetAndClose();
+      onClose();
     });
   }
 
@@ -101,7 +110,7 @@ export function QuickExpenseModal({
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center"
       onClick={(e) => {
-        if (e.target === e.currentTarget) resetAndClose();
+        if (e.target === e.currentTarget && !isPending) onClose();
       }}
     >
       <div className="w-full max-w-lg rounded-t-3xl border border-slate-800 bg-[#0d1320] p-5 pb-7 shadow-2xl sm:rounded-3xl">
@@ -109,15 +118,16 @@ export function QuickExpenseModal({
           <div>
             <h2 className="text-lg font-bold text-white">Registrar gasto</h2>
             <p className="text-xs text-slate-400">
-              {spentDate === todayIso
-                ? `Hoy · ${formatChileDate(todayIso)} (hora Chile)`
+              {spentDate === liveTodayIso
+                ? `Hoy · ${formatChileDate(liveTodayIso)} (hora Chile)`
                 : `Fecha elegida · ${formatChileDate(spentDate)}`}
             </p>
           </div>
           <button
             type="button"
-            onClick={resetAndClose}
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-400 hover:text-white"
+            onClick={onClose}
+            disabled={isPending}
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-400 hover:text-white disabled:opacity-40"
             aria-label="Cerrar"
           >
             <X className="h-4 w-4" />
@@ -250,7 +260,7 @@ export function QuickExpenseModal({
               type="button"
               onClick={() => setShowDatePicker((prev) => !prev)}
               className={`flex items-center gap-1.5 rounded-2xl border px-3 py-2.5 text-xs font-medium transition ${
-                showDatePicker || spentDate !== todayIso
+                showDatePicker || spentDate !== liveTodayIso
                   ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-300"
                   : "border-slate-800 bg-slate-900 text-slate-400 hover:text-white"
               }`}
@@ -269,10 +279,22 @@ export function QuickExpenseModal({
                 id="spent-date"
                 type="date"
                 value={spentDate}
-                onChange={(e) => setSpentDate(e.target.value || todayIso)}
+                onChange={(e) => setSpentDate(e.target.value || liveTodayIso)}
                 className="rounded-lg bg-slate-900 px-2 py-1 text-xs text-white outline-none"
               />
             </div>
+          )}
+
+          {isOutsideCycleRange && cycleStartDate && cycleEndDate && (
+            <p className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <span>
+                Esta fecha está fuera del ciclo seleccionado (
+                {formatChileDate(cycleStartDate)} →{" "}
+                {formatChileDate(cycleEndDate)}). Igual se asociará a este ciclo
+                si confirmas.
+              </span>
+            </p>
           )}
 
           {error && (

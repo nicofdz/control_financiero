@@ -15,7 +15,6 @@ import {
   Receipt,
   RotateCcw,
   ShieldCheck,
-  Trash2,
   TrendingDown,
 } from "lucide-react";
 import type { DashboardPayload } from "@/lib/data";
@@ -33,6 +32,7 @@ import {
 } from "@/lib/chile-time";
 import { calculateCycleMetrics } from "@/lib/finance";
 import { CategoryIcon } from "./category-icon";
+import { ConfirmDeleteButton } from "./confirm-delete-button";
 import { OnboardingCycleCard } from "./onboarding-cycle-card";
 
 interface DashboardViewProps {
@@ -605,15 +605,11 @@ function DashboardActiveView({ data }: DashboardViewProps) {
                     <span className="tabular-nums text-sm font-bold text-rose-300">
                       -{formatClp(exp.amount_clp)}
                     </span>
-                    <button
-                      type="button"
+                    <ConfirmDeleteButton
                       disabled={isPending}
-                      onClick={() => handleDeleteExpense(exp.id)}
-                      className="rounded-lg p-1.5 text-slate-500 transition hover:bg-rose-500/10 hover:text-rose-400"
-                      aria-label="Eliminar gasto"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                      onConfirm={() => handleDeleteExpense(exp.id)}
+                      ariaLabel="Eliminar gasto"
+                    />
                   </div>
                 </li>
               );

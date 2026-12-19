@@ -203,12 +203,13 @@ export function AppShell({
         </div>
       </nav>
 
-      {/* Modal ultra rápido de gasto */}
-      {activeCycle && (
+      {/* Modal ultra rápido de gasto (se monta fresco al abrir para evitar fechas obsoletas tras medianoche) */}
+      {activeCycle && modalOpen && (
         <QuickExpenseModal
-          open={modalOpen}
           onClose={() => setModalOpen(false)}
           cycleId={activeCycle.id}
+          cycleStartDate={activeCycle.start_date}
+          cycleEndDate={activeCycle.end_date}
           categories={categories}
           todayIso={todayIso}
           remainingTodayClp={remainingTodayClp}

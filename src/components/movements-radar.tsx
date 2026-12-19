@@ -2,7 +2,7 @@
 
 import { useMemo, useOptimistic, useState, useTransition } from "react";
 import Link from "next/link";
-import { FileSpreadsheet, Flame, Sparkles, Trash2, TrendingUp } from "lucide-react";
+import { FileSpreadsheet, Flame, Sparkles, TrendingUp } from "lucide-react";
 import type { DashboardPayload } from "@/lib/data";
 import type { ExpenseWithCategory } from "@/types/database";
 import { deleteExpenseAction } from "@/app/actions";
@@ -14,6 +14,7 @@ import {
 } from "@/lib/chile-time";
 import { calculateCycleMetrics, isAntExpense } from "@/lib/finance";
 import { CategoryIcon } from "./category-icon";
+import { ConfirmDeleteButton } from "./confirm-delete-button";
 import { OnboardingCycleCard } from "./onboarding-cycle-card";
 
 interface MovementsRadarProps {
@@ -313,19 +314,15 @@ export function MovementsRadar({ data }: MovementsRadarProps) {
                         <span className="tabular-nums text-sm font-bold text-rose-300">
                           -{formatClp(exp.amount_clp)}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() =>
+                        <ConfirmDeleteButton
+                          onConfirm={() =>
                             startTransition(async () => {
                               removeOptimisticExpense(exp.id);
                               await deleteExpenseAction(exp.id);
                             })
                           }
-                          className="rounded-lg p-1.5 text-slate-500 transition hover:bg-rose-500/10 hover:text-rose-400 active:scale-90"
-                          aria-label="Eliminar gasto"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                          ariaLabel="Eliminar gasto"
+                        />
                       </div>
                     </li>
                   );

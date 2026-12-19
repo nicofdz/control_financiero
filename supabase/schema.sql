@@ -178,13 +178,25 @@ create policy "fixed_expenses_select_own" on public.fixed_expenses
 drop policy if exists "fixed_expenses_insert_own" on public.fixed_expenses;
 create policy "fixed_expenses_insert_own" on public.fixed_expenses
   for insert to authenticated
-  with check ((select auth.uid()) = user_id);
+  with check (
+    (select auth.uid()) = user_id
+    and exists (
+      select 1 from public.cycles c
+      where c.id = cycle_id and c.user_id = (select auth.uid())
+    )
+  );
 
 drop policy if exists "fixed_expenses_update_own" on public.fixed_expenses;
 create policy "fixed_expenses_update_own" on public.fixed_expenses
   for update to authenticated
   using ((select auth.uid()) = user_id)
-  with check ((select auth.uid()) = user_id);
+  with check (
+    (select auth.uid()) = user_id
+    and exists (
+      select 1 from public.cycles c
+      where c.id = cycle_id and c.user_id = (select auth.uid())
+    )
+  );
 
 drop policy if exists "fixed_expenses_delete_own" on public.fixed_expenses;
 create policy "fixed_expenses_delete_own" on public.fixed_expenses
@@ -222,13 +234,39 @@ create policy "expenses_select_own" on public.expenses
 drop policy if exists "expenses_insert_own" on public.expenses;
 create policy "expenses_insert_own" on public.expenses
   for insert to authenticated
-  with check ((select auth.uid()) = user_id);
+  with check (
+    (select auth.uid()) = user_id
+    and exists (
+      select 1 from public.cycles c
+      where c.id = cycle_id and c.user_id = (select auth.uid())
+    )
+    and (
+      category_id is null
+      or exists (
+        select 1 from public.categories cat
+        where cat.id = category_id and cat.user_id = (select auth.uid())
+      )
+    )
+  );
 
 drop policy if exists "expenses_update_own" on public.expenses;
 create policy "expenses_update_own" on public.expenses
   for update to authenticated
   using ((select auth.uid()) = user_id)
-  with check ((select auth.uid()) = user_id);
+  with check (
+    (select auth.uid()) = user_id
+    and exists (
+      select 1 from public.cycles c
+      where c.id = cycle_id and c.user_id = (select auth.uid())
+    )
+    and (
+      category_id is null
+      or exists (
+        select 1 from public.categories cat
+        where cat.id = category_id and cat.user_id = (select auth.uid())
+      )
+    )
+  );
 
 drop policy if exists "expenses_delete_own" on public.expenses;
 create policy "expenses_delete_own" on public.expenses
